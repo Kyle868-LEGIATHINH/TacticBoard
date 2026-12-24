@@ -20,6 +20,7 @@ _AUTO_ID_TABLES: frozenset[str] = frozenset(
         "bans",
         "audit_log",
         "announcements",
+        "game_chat_messages",
         "puzzle_attempts",
         "pgn_database",
         "collections",
