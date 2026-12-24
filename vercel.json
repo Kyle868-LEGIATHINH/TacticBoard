@@ -4,28 +4,6 @@
       "maxDuration": 30
     }
   },
-  "rewrites": [
-    {
-      "source": "/static/assets/(.*)",
-      "destination": "/chess_project/web/static/assets/$1"
-    },
-    {
-      "source": "/static/(.*)",
-      "destination": "/chess_project/web/static/$1"
-    },
-    {
-      "source": "/favicon.svg",
-      "destination": "/chess_project/web/static/assets/favicon.svg"
-    },
-    {
-      "source": "/api/(.*)",
-      "destination": "/api/index.py"
-    },
-    {
-      "source": "/(.*)",
-      "destination": "/api/index.py"
-    }
-  ],
   "headers": [
     {
       "source": "/static/assets/(.*)",
