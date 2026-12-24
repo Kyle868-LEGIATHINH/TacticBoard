@@ -1,0 +1,4 @@
+-r requirements.txt
+-r requirements-web.txt
+pytest>=8.0
+python-chess>=1.999

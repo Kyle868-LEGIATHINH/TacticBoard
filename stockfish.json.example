@@ -1,0 +1,10 @@
+[
+  {
+    "name": "Stockfish",
+    "path": "/opt/homebrew/bin/stockfish"
+  },
+  {
+    "name": "Stockfish (local)",
+    "path": "/usr/local/bin/stockfish"
+  }
+]

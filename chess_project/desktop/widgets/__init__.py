@@ -1,0 +1,1 @@
+"""Reusable graphical chess widgets."""

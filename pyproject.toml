@@ -1,0 +1,26 @@
+[project]
+name = "neon-chess"
+version = "1.0.0"
+description = "Neon Chess: bitboard engine, terminal UI and web app"
+requires-python = ">=3.11"
+dependencies = [
+    "textual>=0.80",
+    "argon2-cffi>=23.1",
+    "PyQt6>=6.7",
+]
+
+[project.optional-dependencies]
+web = [
+    "fastapi>=0.110",
+    "uvicorn[standard]>=0.29",
+    "httpx>=0.27",
+    "websockets>=12.0",
+]
+dev = [
+    "pytest>=8.0",
+    "python-chess>=1.999",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["chess_project/tests", "chess_web/tests"]
+python_files = ["test_*.py"]

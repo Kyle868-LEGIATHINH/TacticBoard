@@ -1,0 +1,345 @@
+"""Analysis, review, board utilities, PGN database and collections routes."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+
+from chess_project.engine.analysis import CLASSIFICATION_VI
+from chess_project.engine.base import ORIGINAL_MODEL, STOCKFISH_ENGINE, normalize_engine_name
+from chess_project.engine.board import Board
+from chess_project.engine.constants import START_FEN, square_name
+from chess_project.engine.move import move_from, move_to
+from chess_project.services.analysis_service import AnalysisError
+from chess_project.web.api.deps import (
+    current_user,
+    enforce_rate_limit,
+    get_state,
+    public_error,
+    require_user,
+)
+from chess_project.web.engine_runner import EngineTaskError, EngineTimeout, run_engine_task
+
+router = APIRouter(prefix="/api", tags=["analysis"])
+
+
+@router.get("/board/moves")
+async def legal_moves(fen: str) -> dict[str, Any]:
+    try:
+        board = Board(fen)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"FEN không hợp lệ: {exc}") from exc
+    moves = []
+    for move in board.legal_moves():
+        uci = board.uci_for_move(move)
+        moves.append(
+            {
+                "uci": uci,
+                "from": uci[:2],
+                "to": uci[2:4],
+                "promotion": uci[4:5] or None,
+                "san": board.move_to_san(move),
+            }
+        )
+    return {"fen": board.fen(), "turn": "white" if board.turn == 0 else "black", "legal_moves": moves}
+
+
+@router.post("/board/move")
+async def apply_move(payload: dict[str, Any]) -> dict[str, Any]:
+    try:
+        board = Board(str(payload.get("fen") or START_FEN))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"FEN không hợp lệ: {exc}") from exc
+    uci = str(payload.get("uci") or "")
+    try:
+        move = board.parse_uci(uci)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Nước đi không hợp lệ.") from exc
+    san = board.move_to_san(move)
+    canonical = board.uci_for_move(move)
+    board.make_move(move)
+    return {
+        "fen": board.fen(),
+        "uci": canonical,
+        "san": san,
+        "turn": "white" if board.turn == 0 else "black",
+        "in_check": board.in_check(),
+        "game_over": board.is_game_over(),
+        "outcome": board.outcome(),
+    }
+
+
+def _guard_human_game_analysis(state: Any, user: dict[str, Any] | None, *, game_id: Any = None) -> None:
+    if game_id is not None:
+        try:
+            row = state.db.fetch_one(
+                "SELECT mode, is_bot, status FROM games WHERE id = ?",
+                (int(game_id),),
+            )
+            if row is not None and str(row["mode"]) == "online" and int(row["is_bot"] or 0) == 0 and str(row["status"]) == "active":
+                raise HTTPException(
+                    status_code=403,
+                    detail="Game review unlocks only after a live human-vs-human game finishes.",
+                )
+        except (TypeError, ValueError):
+            pass
+    if user is not None:
+        active = state.online_games.active_game_for_user(int(user["id"]))
+        if active is not None:
+            raise HTTPException(
+                status_code=403,
+                detail="Hints and engine analysis are blocked while you are in an active human-vs-human game.",
+            )
+
+
+@router.post("/analysis/position")
+async def analyze_position(
+    payload: dict[str, Any],
+    request: Request,
+    user: dict[str, Any] | None = Depends(current_user),
+) -> dict[str, Any]:
+    state = get_state(request)
+    _guard_human_game_analysis(state, user)
+    enforce_rate_limit(state, request, "analysis", 120, 60)
+    fen = str(payload.get("fen") or START_FEN)
+    try:
+        board = Board(fen, chess960=bool(payload.get("chess960", False)))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"FEN không hợp lệ: {exc}") from exc
+    requested = normalize_engine_name(str(payload.get("engine") or (user or {}).get("analysis_engine") or STOCKFISH_ENGINE))
+    selected, message, fallback = state.selected_engine(requested)
+    depth = max(1, min(18, int(payload.get("depth") or 8)))
+    movetime_ms = max(100, min(3000, int(payload.get("movetime_ms") or 600)))
+    multipv = max(1, min(5, int(payload.get("multipv") or 3)))
+    try:
+        result = await run_engine_task(
+            {
+                "mode": "analyse",
+                "engine": selected,
+                "fen": board.fen(),
+                "chess960": board.chess960,
+                "depth": depth,
+                "movetime_ms": movetime_ms,
+                "multipv": multipv,
+                "config_path": state.config_path,
+            }
+        )
+    except (EngineTimeout, EngineTaskError) as exc:
+        raise HTTPException(status_code=503, detail=public_error(exc)) from exc
+    result["engine"] = str(result.get("engine") or selected)
+    result["engine_label"] = "Stockfish" if result["engine"] == STOCKFISH_ENGINE else "Mô hình gốc"
+    result["fallback_message"] = result.get("fallback_message") or message
+    result["engine_fallback"] = fallback
+    result["requested_engine"] = requested
+    result["fen"] = board.fen()
+    result["legal_moves"] = [
+        {
+            "uci": board.uci_for_move(move),
+            "from": square_name(move_from(move)),
+            "to": board.uci_for_move(move)[2:4],
+            "san": board.move_to_san(move),
+        }
+        for move in board.legal_moves()
+    ]
+    return result
+
+
+@router.post("/analysis/review")
+async def review_game(
+    payload: dict[str, Any],
+    request: Request,
+    user: dict[str, Any] | None = Depends(current_user),
+) -> dict[str, Any]:
+    state = get_state(request)
+    _guard_human_game_analysis(state, user, game_id=payload.get("game_id"))
+    enforce_rate_limit(state, request, "review", 25, 60)
+    requested = normalize_engine_name(str(payload.get("engine") or (user or {}).get("analysis_engine") or STOCKFISH_ENGINE))
+    selected, message, fallback = state.selected_engine(requested)
+    start_fen = str(payload.get("start_fen") or START_FEN)
+    moves = [str(move) for move in payload.get("moves_uci") or []]
+    if not moves:
+        raise HTTPException(status_code=400, detail="Chưa có nước đi để phân tích.")
+    if len(moves) > 400:
+        raise HTTPException(status_code=400, detail="Ván đấu quá dài để phân tích trong một lần.")
+    depth = max(1, min(12, int(payload.get("depth") or 5)))
+    movetime_ms = max(50, min(1500, int(payload.get("movetime_ms") or 200)))
+    try:
+        result = await run_engine_task(
+            {
+                "mode": "review",
+                "engine": selected,
+                "start_fen": start_fen,
+                "moves_uci": moves,
+                "depth": depth,
+                "movetime_ms": movetime_ms,
+                "config_path": state.config_path,
+            },
+            timeout_seconds=120.0,
+        )
+    except (EngineTimeout, EngineTaskError) as exc:
+        raise HTTPException(status_code=503, detail=public_error(exc)) from exc
+    result["engine"] = str(result.get("engine") or selected)
+    result["engine_label"] = "Stockfish" if result["engine"] == STOCKFISH_ENGINE else "Mô hình gốc"
+    result["engine_message"] = result.get("engine_message") or result.get("fallback_message") or message
+    result["engine_fallback"] = fallback
+    result["requested_engine"] = requested
+    result["classification_vi"] = CLASSIFICATION_VI
+    game_id = payload.get("game_id")
+    if user is not None and game_id:
+        try:
+            state.analysis.save_review_moves(int(user["id"]), int(game_id), result.get("moves", []))
+        except Exception:
+            pass
+    return result
+
+
+@router.post("/analysis/hint")
+async def analysis_hint(
+    payload: dict[str, Any],
+    request: Request,
+    user: dict[str, Any] | None = Depends(current_user),
+) -> dict[str, Any]:
+    state = get_state(request)
+    _guard_human_game_analysis(state, user)
+    enforce_rate_limit(state, request, "analysis_hint", 60, 60)
+    fen = str(payload.get("fen") or START_FEN)
+    try:
+        board = Board(fen, chess960=bool(payload.get("chess960", False)))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"FEN không hợp lệ: {exc}") from exc
+    requested = normalize_engine_name(str(payload.get("engine") or (user or {}).get("analysis_engine") or STOCKFISH_ENGINE))
+    selected, message, fallback = state.selected_engine(requested)
+    try:
+        result = await run_engine_task(
+            {
+                "mode": "hint",
+                "engine": selected,
+                "fen": board.fen(),
+                "chess960": board.chess960,
+                "depth": max(1, min(12, int(payload.get("depth") or 4))),
+                "movetime_ms": max(100, min(2000, int(payload.get("movetime_ms") or 450))),
+                "multipv": max(1, min(5, int(payload.get("multipv") or 3))),
+                "config_path": state.config_path,
+            }
+        )
+    except (EngineTimeout, EngineTaskError) as exc:
+        raise HTTPException(status_code=503, detail=public_error(exc)) from exc
+    result["engine"] = str(result.get("engine") or selected)
+    result["engine_label"] = "Stockfish" if result["engine"] == STOCKFISH_ENGINE else "Mô hình gốc"
+    result["fallback_message"] = result.get("fallback_message") or message
+    result["engine_fallback"] = fallback
+    result["requested_engine"] = requested
+    return result
+
+
+@router.post("/analysis/import-pgn")
+async def import_pgn(
+    payload: dict[str, Any],
+    request: Request,
+    user: dict[str, Any] = Depends(require_user),
+) -> dict[str, Any]:
+    state = get_state(request)
+    try:
+        games = state.analysis.import_pgn(str(payload.get("pgn") or ""))
+    except AnalysisError as exc:
+        raise HTTPException(status_code=400, detail=public_error(exc)) from exc
+    return {"games": games}
+
+
+@router.post("/analysis/parse-pgn")
+async def parse_pgn_only(payload: dict[str, Any]) -> dict[str, Any]:
+    from chess_project.engine.pgn import PGNParseError, parse_pgn
+
+    try:
+        games = parse_pgn(str(payload.get("pgn") or ""))
+    except PGNParseError as exc:
+        raise HTTPException(status_code=400, detail=public_error(exc)) from exc
+    return {
+        "games": [
+            {
+                "white": game.white,
+                "black": game.black,
+                "result": game.result,
+                "event": game.event,
+                "date": game.date,
+                "eco": game.eco,
+                "opening": game.opening,
+                "moves_san": game.moves_san,
+                "moves_uci": game.moves_uci,
+                "start_fen": game.start_fen,
+            }
+            for game in games
+        ]
+    }
+
+
+@router.get("/analysis/database")
+async def search_database(
+    request: Request,
+    q: str = "",
+    result: str | None = None,
+    eco: str | None = None,
+    limit: int = 50,
+) -> dict[str, Any]:
+    state = get_state(request)
+    return {"games": state.analysis.search_database(q, result=result, eco=eco, limit=max(1, min(100, limit)))}
+
+
+@router.get("/analysis/database/{game_id}")
+async def database_game(game_id: int, request: Request) -> dict[str, Any]:
+    state = get_state(request)
+    try:
+        return state.analysis.get_database_game(game_id)
+    except AnalysisError as exc:
+        raise HTTPException(status_code=404, detail=public_error(exc)) from exc
+
+
+@router.get("/analysis/explorer")
+async def explorer(request: Request, moves: str = "") -> dict[str, Any]:
+    state = get_state(request)
+    return state.analysis.opening_explorer([item for item in moves.split(",") if item])
+
+
+@router.get("/analysis/trends")
+async def trends(request: Request, user: dict[str, Any] = Depends(require_user)) -> dict[str, Any]:
+    state = get_state(request)
+    return state.analysis.trends(int(user["id"]))
+
+
+@router.get("/collections")
+async def collections(request: Request, user: dict[str, Any] = Depends(require_user)) -> dict[str, Any]:
+    state = get_state(request)
+    return {"collections": state.analysis.list_collections(int(user["id"]))}
+
+
+@router.post("/collections")
+async def create_collection(
+    payload: dict[str, Any],
+    request: Request,
+    user: dict[str, Any] = Depends(require_user),
+) -> dict[str, Any]:
+    state = get_state(request)
+    try:
+        return state.analysis.create_collection(int(user["id"]), str(payload.get("name") or ""), payload.get("game_ids"))
+    except AnalysisError as exc:
+        raise HTTPException(status_code=400, detail=public_error(exc)) from exc
+
+
+@router.post("/collections/{collection_id}/games")
+async def add_to_collection(
+    collection_id: int,
+    payload: dict[str, Any],
+    request: Request,
+    user: dict[str, Any] = Depends(require_user),
+) -> dict[str, Any]:
+    state = get_state(request)
+    try:
+        return state.analysis.add_to_collection(int(user["id"]), collection_id, int(payload.get("game_id") or 0))
+    except AnalysisError as exc:
+        raise HTTPException(status_code=400, detail=public_error(exc)) from exc
+
+
+__all__ = ["router"]

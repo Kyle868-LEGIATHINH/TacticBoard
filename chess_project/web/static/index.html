@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="vi" data-theme="dark" data-board="ocean" data-pieces="classic">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="description" content="Neon Chess — chơi cờ vua trực tuyến với giao diện hiện đại, engine gốc và Stockfish.">
+  <meta name="theme-color" content="#0f1512">
+  <title>Neon Chess — Cờ vua trực tuyến</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <script src="/static/js/theme-boot.js"></script>
+  <link rel="stylesheet" href="/static/css/main.css">
+</head>
+<body>
+  <a class="skip-link" href="#view">Bỏ qua điều hướng</a>
+  <div id="app" class="app-shell">
+    <aside class="sidebar" id="sidebar" aria-label="Điều hướng chính">
+      <a class="brand" href="#/home" aria-label="Neon Chess — Trang chủ">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span class="brand-copy">
+          <strong>Neon<span>Chess</span></strong>
+          <small>chơi · học · phân tích</small>
+        </span>
+      </a>
+      <nav class="nav-list" id="nav-list">
+        <a class="nav-item" href="#/play" data-route="play"><img src="/static/assets/icons/play.svg" alt=""><span>Chơi</span></a>
+        <a class="nav-item" href="#/puzzles" data-route="puzzles"><img src="/static/assets/icons/puzzles.svg" alt=""><span>Câu đố</span></a>
+        <a class="nav-item" href="#/learn" data-route="learn"><img src="/static/assets/icons/learn.svg" alt=""><span>Học</span></a>
+        <a class="nav-item" href="#/analysis" data-route="analysis"><img src="/static/assets/icons/analysis.svg" alt=""><span>Phân tích</span></a>
+        <a class="nav-item" href="#/watch" data-route="watch"><img src="/static/assets/icons/watch.svg" alt=""><span>Xem</span></a>
+        <a class="nav-item" href="#/community" data-route="community"><img src="/static/assets/icons/community.svg" alt=""><span>Cộng đồng</span></a>
+        <a class="nav-item" href="#/leaderboards" data-route="leaderboards"><img src="/static/assets/icons/watch.svg" alt=""><span>Leaderboards</span></a>
+        <a class="nav-item" href="#/profile" data-route="profile"><img src="/static/assets/icons/profile.svg" alt=""><span>Hồ sơ</span></a>
+        <a class="nav-item" href="#/settings" data-route="settings"><img src="/static/assets/icons/settings.svg" alt=""><span>Cài đặt</span></a>
+        <a class="nav-item" href="#/admin" data-route="admin" id="nav-admin" hidden><img src="/static/assets/icons/settings.svg" alt=""><span>Admin</span></a>
+      </nav>
+      <div class="sidebar-bottom">
+        <div class="engine-chip" id="sidebar-engine" title="Engine phân tích mặc định">
+          <span class="dot"></span><span id="sidebar-engine-text">Đang kiểm tra engine…</span>
+        </div>
+        <a class="user-chip" id="user-chip" href="#/login">
+          <img id="user-avatar" src="/static/assets/avatars/guest.svg" alt="">
+          <span class="user-chip-text">
+            <strong id="user-name">Khách</strong>
+            <small id="user-meta">Đăng nhập để lưu tiến độ</small>
+          </span>
+        </a>
+      </div>
+    </aside>
+
+    <div class="main-column">
+      <header class="topbar">
+        <button class="icon-btn mobile-menu" id="mobile-menu" type="button" aria-label="Mở menu">☰</button>
+        <div class="topbar-title">
+          <span class="prompt" aria-hidden="true">❯</span>
+          <div>
+            <h1 id="page-title">Trang chủ</h1>
+            <p id="page-subtitle">Neon Chess — sẵn sàng ván mới</p>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <span class="kbd-hint">Phím tắt: <kbd>X</kbd> lật · <kbd>Z</kbd> tập trung · <kbd>H</kbd> gợi ý</span>
+        </div>
+      </header>
+
+      <main id="view" class="view" tabindex="-1"></main>
+    </div>
+  </div>
+
+  <div id="toast-root" class="toast-root" aria-live="polite" aria-atomic="true"></div>
+  <div id="modal-root" class="modal-root" hidden></div>
+  <div id="confetti-layer" class="confetti-layer" aria-hidden="true"></div>
+
+  <script type="module" src="/static/js/main.js"></script>
+</body>
+</html>

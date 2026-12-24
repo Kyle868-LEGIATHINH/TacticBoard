@@ -1,0 +1,118 @@
+"""Original puzzle positions. Every puzzle is verified by an engine at seed time."""
+
+from __future__ import annotations
+
+from typing import Any
+
+PUZZLES: list[dict[str, Any]] = [
+    {
+        "id": "pz-back-rank",
+        "fen": "6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1",
+        "difficulty": 1,
+        "theme": "chiếu hết",
+        "title": "Chiếu hết hàng cuối",
+        "description": "Tìm nước chiếu hết ngay lập tức bằng Xe.",
+        "rating": 700,
+    },
+    {
+        "id": "pz-smothered",
+        "fen": "6rk/6pp/7N/8/8/8/8/6K1 w - - 0 1",
+        "difficulty": 1,
+        "theme": "chiếu hết",
+        "title": "Chiếu hết nghẹt",
+        "description": "Vua Đen bị quân mình vây kín. Hãy dùng Mã kết liễu.",
+        "rating": 850,
+    },
+    {
+        "id": "pz-scholar",
+        "fen": "r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4",
+        "difficulty": 1,
+        "theme": "chiếu hết",
+        "title": "Đòn chiếu hết f7",
+        "description": "Hậu và Tượng phối hợp tấn công điểm yếu f7.",
+        "rating": 800,
+    },
+    {
+        "id": "pz-queen-mate",
+        "fen": "7k/5Q2/5K2/8/8/8/8/8 w - - 0 1",
+        "difficulty": 1,
+        "theme": "chiếu hết",
+        "title": "Hậu kết liễu",
+        "description": "Chỉ còn một nước để chiếu hết Vua Đen.",
+        "rating": 650,
+    },
+    {
+        "id": "pz-rook-pin",
+        "fen": "4k3/8/8/8/8/4q3/4R3/4K3 w - - 0 1",
+        "difficulty": 2,
+        "theme": "ghim quân",
+        "title": "Phá ghim và thắng Hậu",
+        "description": "Hậu Đen đang ghim Xe vào Vua Trắng. Hãy tìm nước ăn Hậu.",
+        "rating": 1000,
+    },
+    {
+        "id": "pz-promotion",
+        "fen": "4k3/6P1/8/8/8/8/8/4K3 w - - 0 1",
+        "difficulty": 1,
+        "theme": "phong cấp",
+        "title": "Phong cấp thắng thế",
+        "description": "Tốt Trắng đã gần hàng cuối, hãy chọn quân phong cấp mạnh nhất.",
+        "rating": 600,
+    },
+    {
+        "id": "pz-queen-fork",
+        "fen": "r3k3/8/8/8/8/8/8/6KQ w - - 0 1",
+        "difficulty": 2,
+        "theme": "đòn đôi",
+        "title": "Hậu tạo đòn đôi",
+        "description": "Tìm nước Hậu vừa chiếu vừa tấn công Xe Đen.",
+        "rating": 1100,
+    },
+    {
+        "id": "pz-fork-rook",
+        "fen": "4k3/8/8/8/8/8/2N5/4K2r w - - 0 1",
+        "difficulty": 2,
+        "theme": "đòn đôi",
+        "title": "Cứu Vua và bắt Xe",
+        "description": "Vua Trắng đang bị chiếu. Hãy xử lý nước chiếu và giành lợi thế.",
+        "rating": 1050,
+    },
+    {
+        "id": "pz-underpromotion",
+        "fen": "4k3/6P1/8/8/8/8/8/4K3 w - - 0 1",
+        "difficulty": 2,
+        "theme": "phong cấp",
+        "title": "Chọn quân phong cấp",
+        "description": "Phong cấp Hậu cho lợi thế lớn nhất trong thế cờ này.",
+        "rating": 750,
+    },
+    {
+        "id": "pz-discovered-rook",
+        "fen": "r3k3/8/8/8/8/8/4N3/R3K3 w - - 0 1",
+        "difficulty": 3,
+        "theme": "phát hiện",
+        "title": "Nước đi mở đường Xe",
+        "description": "Di chuyển Mã để mở đường cho Xe tấn công Vua Đen.",
+        "rating": 1300,
+    },
+    {
+        "id": "pz-bishop-skewer",
+        "fen": "4k3/8/8/8/8/8/6B1/4K2q w - - 0 1",
+        "difficulty": 3,
+        "theme": "xiên quân",
+        "title": "Tượng chiếu và tấn công Hậu",
+        "description": "Tìm nước Tượng tạo chiếu đồng thời đe dọa Hậu Đen.",
+        "rating": 1200,
+    },
+    {
+        "id": "pz-king-opposition",
+        "fen": "4k3/8/4K3/8/8/8/4P3/8 w - - 0 1",
+        "difficulty": 2,
+        "theme": "tàn cuộc",
+        "title": "Đưa Vua hỗ trợ tốt",
+        "description": "Tìm nước đi giữ lợi thế đối diện và đưa tốt tiến lên.",
+        "rating": 900,
+    },
+]
+
+__all__ = ["PUZZLES"]
