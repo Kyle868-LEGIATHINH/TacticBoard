@@ -737,3 +737,8 @@ html[data-anim="slow"] .piece, html[data-anim="slow"] .piece-anim { transition-d
   .modal .engine-warning { padding: 6px 8px; font-size: 10.5px; }
 }
 .field[hidden] { display: none; }
+
+/* Touch: no rubber-band scroll or long-press menu while moving pieces */
+html, body { overscroll-behavior-y: none; }
+.board-frame { -webkit-touch-callout: none; }
+@media (max-width: 940px) { .topbar { backdrop-filter: none; -webkit-backdrop-filter: none; background: var(--bg-0); } }
