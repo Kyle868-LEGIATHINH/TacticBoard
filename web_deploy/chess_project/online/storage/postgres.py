@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import re
+import threading
+import time
 from contextlib import contextmanager
 from typing import Any, Iterator, Mapping, Sequence
 
@@ -40,6 +42,10 @@ _REPLACE_KEYS: dict[str, str] = {
     "matchmaking_queue": "(user_id)",
     "feature_flags": "(name)",
 }
+
+# Idle connections kept for reuse. Opening one costs several network round trips.
+_MAX_IDLE = 5
+_CHECK_AFTER_SECONDS = 30.0
 
 _INSERT_RE = re.compile(r"^\s*INSERT\s+INTO\s+([a-zA-Z0-9_]+)", re.IGNORECASE)
 _INSERT_IGNORE_RE = re.compile(r"^\s*INSERT\s+OR\s+IGNORE\s+INTO\s+([a-zA-Z0-9_]+)", re.IGNORECASE)
@@ -180,43 +186,76 @@ class PostgresStorage(Storage):
         if not dsn or not dsn.strip():
             raise StorageError("DATABASE_URL is empty.")
         self.dsn = dsn.strip()
+        self._idle: list[tuple[Any, float]] = []
+        self._lock = threading.Lock()
+
+    def _acquire(self) -> Any:
+        while True:
+            with self._lock:
+                if not self._idle:
+                    break
+                conn, since = self._idle.pop()
+            if conn.closed:
+                continue
+            if time.monotonic() - since < _CHECK_AFTER_SECONDS:
+                return conn
+            # The server may have dropped a connection that sat idle.
+            try:
+                with conn.cursor() as cur:
+                    cur.execute("SELECT 1")
+                conn.rollback()
+                return conn
+            except Exception:
+                conn.close()
+        conn, driver = _connect_postgres(self.dsn)
+        if driver == "psycopg3":
+            conn.prepare_threshold = None  # Safe behind a transaction-mode pooler.
+        return conn
+
+    @contextmanager
+    def _connection(self) -> Iterator[Any]:
+        """One transaction on a reused connection: commit on success, else roll back."""
+        conn = self._acquire()
+        ok = False
+        try:
+            yield conn
+            conn.commit()
+            ok = True
+        finally:
+            if not ok:
+                try:
+                    conn.rollback()
+                except Exception:
+                    conn.close()
+            if not conn.closed:
+                with self._lock:
+                    keep = len(self._idle) < _MAX_IDLE
+                    if keep:
+                        self._idle.append((conn, time.monotonic()))
+                if not keep:
+                    conn.close()
 
     @contextmanager
     def transaction(self) -> Iterator[Transaction]:
-        conn, _driver = _connect_postgres(self.dsn)
-        try:
+        with self._connection() as conn:
             yield _PostgresTransaction(conn)
-            conn.commit()
-        except Exception:
-            conn.rollback()
-            raise
-        finally:
-            conn.close()
 
     def execute(self, sql: str, params: Sequence[Any] = ()) -> int:
         with self.transaction() as tx:
             return tx.execute(sql, params)
 
     def fetch_one(self, sql: str, params: Sequence[Any] = ()) -> Mapping[str, Any] | None:
-        conn, _driver = _connect_postgres(self.dsn)
-        try:
-            pg_sql, _ = translate_query(sql, want_returning_id=False)
-            with conn.cursor() as cur:
-                cur.execute(pg_sql, tuple(params))
-                row = cur.fetchone()
-                return dict(row) if row is not None else None
-        finally:
-            conn.close()
+        pg_sql, _ = translate_query(sql, want_returning_id=False)
+        with self._connection() as conn, conn.cursor() as cur:
+            cur.execute(pg_sql, tuple(params))
+            row = cur.fetchone()
+            return dict(row) if row is not None else None
 
     def fetch_all(self, sql: str, params: Sequence[Any] = ()) -> list[Mapping[str, Any]]:
-        conn, _driver = _connect_postgres(self.dsn)
-        try:
-            pg_sql, _ = translate_query(sql, want_returning_id=False)
-            with conn.cursor() as cur:
-                cur.execute(pg_sql, tuple(params))
-                return [dict(row) for row in cur.fetchall()]
-        finally:
-            conn.close()
+        pg_sql, _ = translate_query(sql, want_returning_id=False)
+        with self._connection() as conn, conn.cursor() as cur:
+            cur.execute(pg_sql, tuple(params))
+            return [dict(row) for row in cur.fetchall()]
 
     def executescript(self, script: str) -> None:
         if not script or not script.strip():
@@ -224,17 +263,9 @@ class PostgresStorage(Storage):
         statements = [stmt.strip() for stmt in script.split(";") if stmt.strip()]
         if not statements:
             return
-        conn, _driver = _connect_postgres(self.dsn)
-        try:
-            with conn.cursor() as cur:
-                for stmt in statements:
-                    cur.execute(stmt)
-            conn.commit()
-        except Exception:
-            conn.rollback()
-            raise
-        finally:
-            conn.close()
+        with self._connection() as conn, conn.cursor() as cur:
+            for stmt in statements:
+                cur.execute(stmt)
 
     def table_exists(self, table: str) -> bool:
         row = self.fetch_one(
