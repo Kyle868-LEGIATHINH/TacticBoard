@@ -421,7 +421,13 @@ export async function renderPlay(view, routeParam = '') {
       });
     });
     const active = list.querySelector('.move-cell.active');
-    if (active) active.scrollIntoView({ block: 'nearest' });
+    // Scroll only the move list. scrollIntoView() also scrolls the whole page.
+    if (active) {
+      const box = list.getBoundingClientRect();
+      const cell = active.getBoundingClientRect();
+      if (cell.bottom > box.bottom) list.scrollTop += cell.bottom - box.bottom;
+      else if (cell.top < box.top) list.scrollTop -= box.top - cell.top;
+    }
   }
 
   function pieceForSan(san) {
@@ -631,6 +637,7 @@ export async function renderPlay(view, routeParam = '') {
       }
       return;
     }
+    state.board?.previewMove(move);
     try {
       const updated = await post(`/api/games/${game.public_id}/move`, {
         uci: move.uci,

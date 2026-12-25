@@ -236,6 +236,22 @@ export class BoardView {
     this.render();
   }
 
+  // Show the player's own move at once; the server reply then replaces the position.
+  previewMove({ from, to, promotion }) {
+    const start = squareIndex(from);
+    const end = squareIndex(to);
+    const piece = this.board[start];
+    if (!piece) return;
+    const board = this.board.slice();
+    board[end] = promotion ? (piece === piece.toUpperCase() ? promotion.toUpperCase() : promotion.toLowerCase()) : piece;
+    board[start] = null;
+    this.board = board;
+    this.lastMove = { from, to };
+    this.legalMoves = [];
+    this.inCheck = false;
+    this.render();
+  }
+
   setLegalMoves(legalMoves) {
     this.legalMoves = legalMoves || [];
     this.render();
@@ -480,8 +496,7 @@ export class BoardView {
       if (sourceEl) sourceEl.classList.add('dragging');
     }
     if (this.drag.moved) {
-      this.ghost.style.left = `${event.clientX}px`;
-      this.ghost.style.top = `${event.clientY}px`;
+      this.ghost.style.transform = `translate3d(${event.clientX}px, ${event.clientY}px, 0) translate(-50%, -50%)`;
     }
   }
 
@@ -560,9 +575,8 @@ export class BoardView {
     ghost.alt = '';
     ghost.draggable = false;
     ghost.src = pieceUrl(this.drag.piece, this.options.pieceSet);
-    ghost.style.cssText = `position:fixed;z-index:250;width:${size}px;height:${size}px;pointer-events:none;transform:translate(-50%,-50%);filter:drop-shadow(0 6px 10px rgba(0,0,0,.45));`;
-    ghost.style.left = `${clientX}px`;
-    ghost.style.top = `${clientY}px`;
+    ghost.style.cssText = `position:fixed;z-index:250;width:${size}px;height:${size}px;pointer-events:none;left:0;top:0;will-change:transform;filter:drop-shadow(0 6px 10px rgba(0,0,0,.45));`;
+    ghost.style.transform = `translate3d(${clientX}px, ${clientY}px, 0) translate(-50%, -50%)`;
     document.body.appendChild(ghost);
     this.ghost = ghost;
   }
