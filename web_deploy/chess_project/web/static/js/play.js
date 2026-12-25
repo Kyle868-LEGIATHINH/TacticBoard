@@ -464,6 +464,27 @@ export async function renderPlay(view, routeParam = '') {
     };
   }
 
+  // Hand the clock to the opponent as soon as the move is made, without waiting
+  // for the server. Returns a function that undoes this if the move is rejected.
+  function passClock() {
+    const game = state.game;
+    const base = state.clockBase;
+    // Online clocks do not run before the first move.
+    const running = !game.stateless || (game.move_number || 0) >= 1;
+    const elapsed = running ? Date.now() - base.at : 0;
+    state.clockBase = { white: base.white, black: base.black, at: Date.now() };
+    state.clockBase[game.turn] = Math.max(0, base[game.turn] - elapsed);
+    const passed = { ...game, turn: game.turn === 'white' ? 'black' : 'white' };
+    state.game = passed;
+    updateClockDisplay();
+    return () => {
+      if (state.game !== passed) return; // A newer server state has arrived.
+      state.game = game;
+      state.clockBase = base;
+      updateClockDisplay();
+    };
+  }
+
   function updateBoardFromGame({ animate = true } = {}) {
     const game = state.game;
     if (!game || !state.board) return;
@@ -618,15 +639,20 @@ export async function renderPlay(view, routeParam = '') {
       }
     }
     if (game.stateless) {
+      const undoClock = passClock();
+      state.moveInFlight = true;
       try {
         const res = await post(`/api/online/games/${game.id}/move`, {
           uci: move.uci,
           expected_move_number: game.move_number,
         });
         const updated = res.game;
+        state.moveInFlight = false;
         state.selectedMoveIndex = updated.history_uci.length - 1;
         applyGame(updated);
       } catch (error) {
+        state.moveInFlight = false;
+        undoClock();
         if (error && error.status === 409) {
           const fresh = await api(`/api/online/games/${game.id}`).catch(() => null);
           if (fresh?.game) applyGame(fresh.game, { animate: false });
@@ -638,16 +664,21 @@ export async function renderPlay(view, routeParam = '') {
       return;
     }
     state.board?.previewMove(move);
+    const undoClock = passClock();
+    state.moveInFlight = true;
     try {
       const updated = await post(`/api/games/${game.public_id}/move`, {
         uci: move.uci,
         bot_speed: store.settings.botSpeed || 'human',
         bot_think_ms: Math.round((Number(store.settings.botThinkSeconds) || 2.5) * 1000),
       });
+      state.moveInFlight = false;
       state.selectedMoveIndex = updated.history_uci.length - 1;
       applyGame(updated);
       if (state.premove) await tryPremove();
     } catch (error) {
+      state.moveInFlight = false;
+      undoClock();
       showError(error);
       if (state.board) state.board.setPosition(game.fen, {
         legalMoves: game.legal_moves || [],
@@ -765,14 +796,17 @@ export async function renderPlay(view, routeParam = '') {
 
   async function pollGame() {
     const game = state.game;
-    if (!game || game.finished) return;
+    if (!game || game.finished || state.moveInFlight) return;
+    // With a live socket the server pushes changes, so polling is only a backup.
+    if (state.socket?.readyState === WebSocket.OPEN && Date.now() - (state.lastPollAt || 0) < 5000) return;
+    state.lastPollAt = Date.now();
     if (game.stateless) {
       try {
         const res = store.user && game.viewer_color
           ? await post(`/api/online/games/${game.id}/heartbeat`, { connected: true })
           : await api(`/api/online/games/${game.id}`);
         const updated = res.game;
-        if (!updated) return;
+        if (!updated || state.moveInFlight) return;
         if (updated.finished || updated.status !== game.status || updated.move_number !== game.move_number || updated.draw_offer_by !== game.draw_offer_by) {
           applyGame(updated);
           if (state.premove && !updated.finished && updated.turn === updated.viewer_color) {
@@ -792,6 +826,7 @@ export async function renderPlay(view, routeParam = '') {
     }
     try {
       const updated = await post(`/api/games/${game.public_id}/sync`, {});
+      if (state.moveInFlight) return;
       if (updated.finished) {
         applyGame(updated);
       } else {
