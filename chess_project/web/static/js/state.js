@@ -11,6 +11,7 @@ export const DEFAULT_SETTINGS = {
   lightMode: false,
   sound: true,
   soundVolume: 0.6,
+  winSound: true,
   animationMode: 'normal',
   particles: true,
   botSpeed: 'human',
@@ -221,7 +222,7 @@ export function renderAdminNav() {
   const nav = document.getElementById('nav-admin');
   if (!nav) return;
   const role = store.user?.role || 'user';
-  nav.hidden = !(role === 'admin' || role === 'moderator');
+  nav.hidden = !(role === 'admin' || role === 'subadmin' || role === 'moderator');
 }
 
 export function renderUserChip() {

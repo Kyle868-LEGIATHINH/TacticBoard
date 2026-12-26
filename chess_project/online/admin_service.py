@@ -16,8 +16,8 @@ from .ratings import RatingService
 from .sessions import LoginThrottle
 from .stateless_games import ACTIVE_ONLINE_WHERE, StatelessGameService
 
-VALID_ROLES = {"user", "moderator", "admin"}
-STAFF_ROLES = {"moderator", "admin"}
+VALID_ROLES = {"user", "moderator", "subadmin", "admin"}
+STAFF_ROLES = {"moderator", "subadmin", "admin"}
 
 
 class AdminError(ValueError):
@@ -121,8 +121,10 @@ class AdminService:
 
     def _ensure_can_act_on(self, staff: dict[str, Any], target_row: Any) -> None:
         target_role = str(target_row["role"] or "user")
-        if staff["role"] == "moderator" and target_role == "admin":
-            raise AdminForbiddenError("Moderators cannot perform actions on administrators.")
+        if staff["role"] == "moderator" and target_role in {"subadmin", "admin"}:
+            raise AdminForbiddenError("Moderators cannot perform actions on sub-admins or administrators.")
+        if staff["role"] == "subadmin" and target_role == "admin":
+            raise AdminForbiddenError("Sub-admins cannot perform actions on administrators.")
 
     # --- Users & moderation ---
 
@@ -168,6 +170,15 @@ class AdminService:
             pub = self.accounts._public_user(row)
             if not is_admin:
                 pub.pop("email", None)
+            all_r = self.ratings.all_ratings(int(row["id"]))
+            pub["ratings_detail"] = {
+                pool: {
+                    "rating": info["rating"],
+                    "provisional": bool(info["provisional"]),
+                    "games_played": int(info["games_played"]),
+                }
+                for pool, info in all_r.items()
+            }
             users.append(pub)
         return {"page": safe_page, "page_size": safe_size, "total": total, "users": users}
 
@@ -294,8 +305,9 @@ class AdminService:
         target_user_id: int,
         *,
         time_control: str,
-        new_rating: int,
+        new_rating: int | None = None,
         reason: str,
+        provisional: bool | None = None,
     ) -> dict[str, Any]:
         staff = self._require_staff(actor)
         clean_reason = _require_reason(reason)
@@ -306,13 +318,15 @@ class AdminService:
 
         with self.db.transaction() as tx:
             before = self.ratings.get_rating(int(target_user_id), time_control, tx=tx)
+            target_rating = int(before["rating"]) if new_rating is None else int(new_rating)
             after = self.ratings.adjust_rating(
                 tx,
                 user_id=int(target_user_id),
                 time_control=time_control,
-                new_rating=int(new_rating),
+                new_rating=target_rating,
                 reason=clean_reason,
                 reset=False,
+                provisional=provisional,
             )
             self._audit_tx(
                 tx,
@@ -325,6 +339,8 @@ class AdminService:
                     "time_control": after["time_control"],
                     "old_rating": before["rating"],
                     "new_rating": after["rating"],
+                    "old_provisional": bool(before["provisional"]),
+                    "new_provisional": bool(after["provisional"]),
                 },
             )
         return after

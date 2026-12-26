@@ -178,7 +178,12 @@ export function confirmDialog(title, message, confirmLabel = 'Xác nhận') {
   });
 }
 
-const soundCache = new Map();
+// Web Audio keeps decoded sounds in memory, so they start without delay.
+const SOUND_NAMES = ['move', 'capture', 'check', 'castle', 'click', 'end', 'lose', 'win1', 'win2', 'brilliant'];
+// Used when neither <name>.mp3 nor <name>.wav exists.
+const SOUND_FALLBACKS = { win1: 'end', win2: 'end' };
+const soundBuffers = new Map();
+let audioContext = null;
 let soundEnabled = true;
 let soundVolume = 0.6;
 
@@ -189,23 +194,114 @@ export function setSoundEnabled(value, volume = null) {
   }
 }
 
-export function playSound(name) {
-  if (!soundEnabled) return;
-  try {
-    let audio = soundCache.get(name);
-    if (!audio) {
-      audio = new Audio(`/static/assets/sounds/${name}.wav`);
-      audio.preload = 'auto';
-      soundCache.set(name, audio);
-    }
-    audio.volume = soundVolume;
-    audio.currentTime = 0;
-    const result = audio.play();
-    if (result && typeof result.catch === 'function') result.catch(() => {});
-  } catch {
-    // Browsers may block audio before a user gesture; ignore safely.
-  }
+function getAudioContext() {
+  const Context = window.AudioContext || window.webkitAudioContext;
+  if (!audioContext && Context) audioContext = new Context();
+  return audioContext;
 }
+
+async function fetchBuffer(name) {
+  for (const ext of ['mp3', 'wav']) {
+    try {
+      const response = await fetch(`/static/assets/sounds/${name}.${ext}`);
+      if (response.ok) return await getAudioContext().decodeAudioData(await response.arrayBuffer());
+    } catch {
+      // Try the next format.
+    }
+  }
+  return SOUND_FALLBACKS[name] ? loadSound(SOUND_FALLBACKS[name]) : null;
+}
+
+function loadSound(name) {
+  if (!soundBuffers.has(name)) soundBuffers.set(name, fetchBuffer(name));
+  return soundBuffers.get(name);
+}
+
+function playBufferAt(buffer, delaySec = 0, { rate = 1.0, volumeScale = 1.0 } = {}) {
+  if (!buffer || !audioContext) return;
+  const source = audioContext.createBufferSource();
+  const gain = audioContext.createGain();
+  source.buffer = buffer;
+  source.playbackRate.value = rate;
+  gain.gain.value = Math.max(0, Math.min(1, soundVolume * volumeScale));
+  source.connect(gain).connect(audioContext.destination);
+  source.start(audioContext.currentTime + delaySec);
+}
+
+function playToneAt(freq, delaySec, durationSec, { type = 'triangle', gainScale = 0.22, slideTo = null } = {}) {
+  if (!audioContext) return;
+  const now = audioContext.currentTime + delaySec;
+  const osc = audioContext.createOscillator();
+  const gain = audioContext.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, now);
+  if (slideTo !== null) {
+    osc.frequency.exponentialRampToValueAtTime(slideTo, now + durationSec);
+  }
+  const peak = Math.max(0.001, Math.min(0.6, soundVolume * gainScale));
+  gain.gain.setValueAtTime(0.0001, now);
+  gain.gain.exponentialRampToValueAtTime(peak, now + 0.015);
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + durationSec);
+  osc.connect(gain).connect(audioContext.destination);
+  osc.start(now);
+  osc.stop(now + durationSec + 0.02);
+}
+
+function playChessComWinChime() {
+  // Bright ascending C-major arpeggio chime similar to Chess.com victory sound.
+  playToneAt(523.25, 0.00, 0.22, { type: 'triangle', gainScale: 0.22 }); // C5
+  playToneAt(659.25, 0.09, 0.24, { type: 'triangle', gainScale: 0.24 }); // E5
+  playToneAt(783.99, 0.18, 0.28, { type: 'triangle', gainScale: 0.26 }); // G5
+  playToneAt(1046.50, 0.28, 0.48, { type: 'sine', gainScale: 0.28 });    // C6
+}
+
+function playChessComLoseChime() {
+  // Descending minor two-step defeat tone similar to Chess.com loss sound.
+  playToneAt(392.00, 0.00, 0.24, { type: 'triangle', gainScale: 0.22 }); // G4
+  playToneAt(329.63, 0.16, 0.26, { type: 'triangle', gainScale: 0.22 }); // E4
+  playToneAt(261.63, 0.34, 0.45, { type: 'sine', gainScale: 0.24, slideTo: 246.94 }); // C4 -> B3
+}
+
+export function playSound(name) {
+  if (!soundEnabled || !getAudioContext()) return;
+  if (audioContext.state !== 'running') audioContext.resume().catch(() => {});
+  if (name === 'castle') {
+    // Chess.com-style crisp double wooden clack: King lands, then Rook lands ~135ms later.
+    loadSound('move').then((buffer) => {
+      if (buffer) {
+        playBufferAt(buffer, 0, { rate: 0.98, volumeScale: 1.0 });
+        playBufferAt(buffer, 0.135, { rate: 1.07, volumeScale: 0.92 });
+      } else {
+        loadSound('castle').then((fallback) => playBufferAt(fallback)).catch(() => {});
+      }
+    }).catch(() => {});
+    return;
+  }
+  if (name === 'lose') {
+    loadSound('lose').then((buffer) => {
+      if (buffer) playBufferAt(buffer);
+      else playChessComLoseChime();
+    }).catch(() => playChessComLoseChime());
+    return;
+  }
+  if (name === 'win' || name === 'win1' || name === 'win2') {
+    const key = name === 'win' ? (Math.random() < 0.5 ? 'win1' : 'win2') : name;
+    loadSound(key).then((buffer) => {
+      if (buffer) playBufferAt(buffer);
+      else playChessComWinChime();
+    }).catch(() => playChessComWinChime());
+    return;
+  }
+  loadSound(name).then((buffer) => playBufferAt(buffer)).catch(() => {});
+}
+
+// Browsers keep audio locked until a user gesture: unlock and preload then.
+function unlockAudio() {
+  if (!getAudioContext()) return;
+  audioContext.resume().catch(() => {});
+  SOUND_NAMES.forEach(loadSound);
+}
+['pointerdown', 'keydown', 'touchend'].forEach((type) => window.addEventListener(type, unlockAudio, { capture: true }));
 
 export function slamEffect(boardElement) {
   if (!boardElement) return;

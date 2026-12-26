@@ -691,8 +691,9 @@ class StockfishProcess:
         multipv: int = 1,
         timeout_ms: int | None = None,
     ) -> tuple[str | None, list[EngineLine], list[str]]:
-        if multipv > 1:
-            self.set_option("MultiPV", multipv)
+        # Always send MultiPV so a previous multi-line search never leaks into
+        # a later single-line search on the same Stockfish process.
+        self.set_option("MultiPV", max(1, multipv))
         commands: list[str] = ["go"]
         if depth is not None:
             commands.append(f"depth {max(1, depth)}")

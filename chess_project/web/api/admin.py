@@ -101,15 +101,27 @@ async def admin_adjust_rating(
     actor: dict[str, Any] = Depends(require_staff),
 ) -> dict[str, Any]:
     state = get_state(request)
-    if payload.get("new_rating") is None:
-        raise HTTPException(status_code=400, detail="new_rating is required.")
+    raw_rating = payload.get("new_rating")
+    raw_prov = payload.get("provisional")
+    if raw_rating is None and raw_prov is None:
+        raise HTTPException(status_code=400, detail="new_rating or provisional is required.")
+    provisional: bool | None = None
+    if isinstance(raw_prov, bool):
+        provisional = raw_prov
+    elif isinstance(raw_prov, str):
+        lowered = raw_prov.strip().lower()
+        if lowered in {"true", "1", "yes", "on"}:
+            provisional = True
+        elif lowered in {"false", "0", "no", "off"}:
+            provisional = False
     try:
         rating = state.admin.adjust_rating(
             actor,
             user_id,
             time_control=str(payload.get("time_control") or "rapid"),
-            new_rating=int(payload["new_rating"]),
+            new_rating=int(raw_rating) if raw_rating is not None else None,
             reason=str(payload.get("reason") or ""),
+            provisional=provisional,
         )
         return {"rating": rating}
     except Exception as exc:

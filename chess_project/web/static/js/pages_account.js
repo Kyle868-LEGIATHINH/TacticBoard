@@ -440,7 +440,7 @@ export async function renderProfile(view, usernameParam = '') {
         ${isSelf ? `
           <div class="row wrap">
             <a class="btn" href="#/settings">⚙ Settings & Sessions</a>
-            ${targetUser.role === 'admin' || targetUser.role === 'moderator' ? '<a class="btn btn-blue" href="#/admin">🛡 Admin Panel</a>' : ''}
+            ${['admin', 'subadmin', 'moderator'].includes(targetUser.role) ? '<a class="btn btn-blue" href="#/admin">🛡 Admin Panel</a>' : ''}
             <button class="btn btn-danger" type="button" id="btn-profile-logout">Sign Out</button>
           </div>
         ` : ''}
@@ -471,7 +471,7 @@ export async function renderProfile(view, usernameParam = '') {
               const r = ratings[pool] || { rating: 1200, games_played: 0, provisional: true, rank: { name: 'Gold' } };
               return `
                 <div class="rating-box">
-                  <strong>${r.rating}${r.provisional ? '?' : ''}</strong>
+                  <strong>${r.rating}${r.provisional ? '<span title="Rating tạm tính (provisional)">?</span>' : ''}</strong>
                   <small>${pool.toUpperCase()} · ${esc(r.rank?.name || '')}</small>
                   <div class="small faint">${r.wins || 0}W / ${r.losses || 0}L / ${r.draws || 0}D</div>
                 </div>
@@ -510,14 +510,15 @@ export async function renderProfile(view, usernameParam = '') {
             </div>
             ${games.length ? `
               <table class="table">
-                <thead><tr><th>Opponent</th><th>Control</th><th>Result</th><th>Played</th></tr></thead>
+                <thead><tr><th>Opponent</th><th>Control</th><th>Result</th><th>Played</th><th></th></tr></thead>
                 <tbody>
-                  ${games.map((g) => `
+                  ${games.map((g, idx) => `
                     <tr>
                       <td><strong>${esc(g.opponent)}</strong> <span class="small faint">(${g.opponent_elo})</span></td>
                       <td>${esc(g.time_control || 'rapid')} · ${esc(g.mode || 'bot')}</td>
                       <td><span class="badge ${g.result === 'win' ? 'accent' : g.result === 'loss' ? 'danger' : ''}">${esc(g.result)}</span></td>
                       <td class="small faint">${esc(relativeTime(g.played_at))}</td>
+                      <td><button class="btn btn-sm" type="button" data-analyze-game="${idx}">Analyze</button></td>
                     </tr>
                   `).join('')}
                 </tbody>
@@ -558,6 +559,27 @@ export async function renderProfile(view, usernameParam = '') {
       await refreshSession();
       toast('Signed out.', 'info');
       navigate('home');
+    });
+
+    qsa('[data-analyze-game]', view).forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const g = games[Number(btn.dataset.analyzeGame)];
+        if (!g) return;
+        let movesUci = g.moves_uci;
+        if (typeof movesUci === 'string') {
+          try { movesUci = JSON.parse(movesUci); } catch { movesUci = []; }
+        }
+        window.__NEON_ANALYSIS_GAME__ = {
+          game_id: g.game_id,
+          start_fen: g.start_fen || 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+          moves_uci: Array.isArray(movesUci) ? movesUci : [],
+          opponent: g.opponent,
+          result: g.result,
+          time_control: g.time_control,
+          autoReview: true,
+        };
+        navigate('analysis');
+      });
     });
 
     qs('#form-upgrade-guest', view)?.addEventListener('submit', async (e) => {
@@ -637,7 +659,7 @@ export async function renderLeaderboards(view) {
                     <td class="mono"><strong>#${row.position}</strong></td>
                     <td><a href="#/profile/${encodeURIComponent(row.username)}"><strong>${esc(row.display_name)}</strong> <span class="small faint">@${esc(row.username)}</span></a></td>
                     <td>${rankBadgeHtml(row.rank)}</td>
-                    <td class="mono"><strong>${row.rating}${row.provisional ? '?' : ''}</strong></td>
+                    <td class="mono"><strong>${row.rating}${row.provisional ? '<span title="Rating tạm tính (provisional)">?</span>' : ''}</strong></td>
                     <td>${row.games_played}</td>
                     <td class="small muted">${row.wins} / ${row.losses} / ${row.draws}</td>
                   </tr>
@@ -760,6 +782,10 @@ export async function renderSettings(view) {
             <input type="range" id="set-volume" min="0" max="1" step="0.05" value="${Number(s.soundVolume ?? 0.6)}">
           </div>
         </div>
+        <div class="setting-row">
+          <div><strong>Victory Sound</strong><p>Play a random celebration sound when you win</p></div>
+          <input type="checkbox" id="set-win-sound" ${s.winSound !== false ? 'checked' : ''}>
+        </div>
       </div>
 
       <div class="card">
@@ -867,6 +893,7 @@ export async function renderSettings(view) {
   bind('#set-anim', 'change', (e) => saveSettings({ animationMode: e.target.value }));
   bind('#set-coords', 'change', (e) => saveSettings({ showCoordinates: e.target.checked }));
   bind('#set-sound', 'change', (e) => saveSettings({ sound: e.target.checked }));
+  bind('#set-win-sound', 'change', (e) => saveSettings({ winSound: e.target.checked }));
   bind('#set-volume', 'input', (e) => saveSettings({ soundVolume: Number(e.target.value) }));
   bind('#set-autopromote', 'change', (e) => saveSettings({ autoPromote: e.target.checked }));
   bind('#set-premove', 'change', (e) => saveSettings({ premove: e.target.checked }));

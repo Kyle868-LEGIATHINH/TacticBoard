@@ -128,6 +128,7 @@ FEATURE_FLAG_DEFAULTS: dict[str, bool] = {
     "matchmaking_enabled": True,
     "registrations_enabled": True,
     "maintenance_mode": False,
+    "admin_cheat_mode": False,
 }
 
 TRANSPORT_CONFIG: dict[str, Any] = {

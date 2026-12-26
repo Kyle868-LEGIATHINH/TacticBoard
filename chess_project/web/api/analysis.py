@@ -73,6 +73,12 @@ async def apply_move(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def _guard_human_game_analysis(state: Any, user: dict[str, Any] | None, *, game_id: Any = None) -> None:
+    if (
+        user is not None
+        and str(user.get("role") or "user") == "admin"
+        and state.admin.is_flag_enabled("admin_cheat_mode")
+    ):
+        return
     if game_id is not None:
         try:
             row = state.db.fetch_one(
@@ -165,7 +171,7 @@ async def review_game(
     if len(moves) > 400:
         raise HTTPException(status_code=400, detail="Ván đấu quá dài để phân tích trong một lần.")
     depth = max(1, min(12, int(payload.get("depth") or 5)))
-    movetime_ms = max(50, min(1500, int(payload.get("movetime_ms") or 200)))
+    movetime_ms = max(40, min(1500, int(payload.get("movetime_ms") or 120)))
     try:
         result = await run_engine_task(
             {
@@ -301,6 +307,62 @@ async def database_game(game_id: int, request: Request) -> dict[str, Any]:
 async def explorer(request: Request, moves: str = "") -> dict[str, Any]:
     state = get_state(request)
     return state.analysis.opening_explorer([item for item in moves.split(",") if item])
+
+
+@router.get("/analysis/history")
+async def analysis_history(
+    request: Request,
+    limit: int = 30,
+    user: dict[str, Any] | None = Depends(current_user),
+) -> dict[str, Any]:
+    """Return the signed-in user's completed games ready for board loading and fast review."""
+    if user is None:
+        return {"games": [], "authenticated": False}
+    state = get_state(request)
+    capped = max(1, min(100, int(limit)))
+    rows = state.db.fetch_all(
+        "SELECT gh.game_id, gh.color, gh.result, gh.opponent, gh.opponent_elo, gh.accuracy, gh.played_at, "
+        "g.white_name, g.black_name, g.time_control, g.mode, g.variant, g.start_fen, g.moves_uci, g.pgn, "
+        "g.result AS game_result, g.result_reason, g.engine_used "
+        "FROM game_history gh "
+        "JOIN games g ON g.id = gh.game_id "
+        "WHERE gh.user_id = ? "
+        "ORDER BY gh.played_at DESC, gh.game_id DESC "
+        "LIMIT ?",
+        (int(user["id"]), capped),
+    )
+    games: list[dict[str, Any]] = []
+    for row in rows:
+        try:
+            moves_uci = json.loads(row["moves_uci"] or "[]")
+            if not isinstance(moves_uci, list):
+                moves_uci = []
+        except (TypeError, json.JSONDecodeError):
+            moves_uci = []
+        games.append(
+            {
+                "game_id": int(row["game_id"]),
+                "color": str(row["color"] or "white"),
+                "result": str(row["result"] or "draw"),
+                "game_result": str(row["game_result"] or "*"),
+                "result_reason": str(row["result_reason"] or ""),
+                "opponent": str(row["opponent"] or "Opponent"),
+                "opponent_elo": int(row["opponent_elo"] or 1200),
+                "white_name": str(row["white_name"] or "White"),
+                "black_name": str(row["black_name"] or "Black"),
+                "time_control": str(row["time_control"] or "rapid"),
+                "mode": str(row["mode"] or "bot"),
+                "variant": str(row["variant"] or "standard"),
+                "start_fen": str(row["start_fen"] or START_FEN),
+                "moves_uci": [str(m) for m in moves_uci],
+                "move_count": len(moves_uci),
+                "pgn": str(row["pgn"] or ""),
+                "accuracy": float(row["accuracy"] or 0.0),
+                "played_at": str(row["played_at"] or ""),
+                "engine_used": str(row["engine_used"] or ORIGINAL_MODEL),
+            }
+        )
+    return {"games": games, "authenticated": True}
 
 
 @router.get("/analysis/trends")

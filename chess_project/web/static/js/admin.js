@@ -129,7 +129,9 @@ export async function renderAdmin(view) {
                 <div class="setting-row">
                   <div>
                     <strong class="mono">${esc(name)}</strong>
-                    <p>${enabled ? 'Enabled' : 'Disabled'}</p>
+                    <p>${name === 'admin_cheat_mode'
+                      ? (enabled ? 'ON — Admin-only Cheat/Assist (best move + eval bar) enabled' : 'OFF — Cheat/Assist disabled for everyone')
+                      : (enabled ? 'Enabled' : 'Disabled')}</p>
                   </div>
                   <button class="btn btn-sm ${enabled ? 'btn-primary' : ''}" type="button" data-toggle-flag="${esc(name)}" data-current="${enabled ? '1' : '0'}" ${isAdmin ? '' : 'disabled'}>
                     ${enabled ? 'ON' : 'OFF'}
@@ -158,10 +160,12 @@ export async function renderAdmin(view) {
             const name = btn.dataset.toggleFlag;
             const next = btn.dataset.current !== '1';
             try {
-              await put(`/api/admin/feature-flags/${encodeURIComponent(name)}`, {
+              const res = await put(`/api/admin/feature-flags/${encodeURIComponent(name)}`, {
                 enabled: next,
                 reason: `Toggled ${name} to ${next} from Admin Panel`,
               });
+              if (res?.feature_flags) store.featureFlags = res.feature_flags;
+              else store.featureFlags = { ...(store.featureFlags || {}), [name]: next };
               toast(`Updated ${name} = ${next}`, 'success');
               renderTab();
             } catch (err) {
@@ -185,6 +189,7 @@ export async function renderAdmin(view) {
         });
       } else if (tab === 'users') {
         const res = await api(`/api/admin/users?q=${encodeURIComponent(userQuery)}&page=1&page_size=40`);
+        const userMap = new Map((res.users || []).map((u) => [Number(u.id), u]));
         body.innerHTML = `
           <div class="card">
             <form id="admin-user-search" class="search-row" style="margin-bottom:14px">
@@ -202,13 +207,16 @@ export async function renderAdmin(view) {
                   if (u.suspended_until) statusBadges.push('<span class="badge warn">Suspended</span>');
                   if (u.muted_until) statusBadges.push('<span class="badge">Muted</span>');
                   if (!statusBadges.length) statusBadges.push('<span class="badge accent">Active</span>');
+                  const rapidDetail = u.ratings_detail?.rapid;
+                  const rapidVal = rapidDetail?.rating ?? u.ratings?.rapid ?? u.elo;
+                  const rapidProv = rapidDetail ? Boolean(rapidDetail.provisional) : false;
                   return `
                     <tr>
                       <td class="mono">#${u.id}</td>
                       <td><strong>${esc(u.display_name)}</strong> <span class="small faint">@${esc(u.username)}${u.is_guest ? ' (guest)' : ''}</span></td>
                       ${isAdmin ? `<td class="small mono">${esc(u.email || '—')}</td>` : ''}
-                      <td><span class="badge ${u.role === 'admin' ? 'purple' : u.role === 'moderator' ? 'blue' : ''}">${esc(u.role)}</span></td>
-                      <td class="mono">${u.ratings?.rapid ?? u.elo}</td>
+                      <td><span class="badge ${u.role === 'admin' ? 'purple' : u.role === 'subadmin' ? 'warn' : u.role === 'moderator' ? 'blue' : ''}">${esc(u.role)}</span></td>
+                      <td class="mono">${rapidVal}${rapidProv ? '<span title="Provisional rating (tạm tính)">?</span>' : ''}</td>
                       <td>${statusBadges.join(' ')}</td>
                       <td>
                         <div class="row wrap" style="gap:4px">
@@ -269,32 +277,56 @@ export async function renderAdmin(view) {
         qsa('[data-adj-rating]', body).forEach((btn) => {
           btn.addEventListener('click', async () => {
             const uid = Number(btn.dataset.adjRating);
-            const resModal = await promptActionModal({
+            const targetUser = userMap.get(uid);
+            const detail = targetUser?.ratings_detail || {};
+            const rapidInfo = detail.rapid || { rating: targetUser?.ratings?.rapid ?? targetUser?.elo ?? 1200, provisional: false };
+            const modalPromise = promptActionModal({
               title: `Adjust Rating · User #${uid}`,
+              description: 'Adjust rating and/or provisional (?) status (rating tạm tính).',
               extraFieldsHtml: `
                 <div class="grid two">
                   <div class="field">
                     <label>Pool</label>
-                    <select class="select" data-extra-field="time_control">
+                    <select class="select" id="adm-adj-pool" data-extra-field="time_control">
                       <option value="rapid">Rapid</option><option value="blitz">Blitz</option>
                       <option value="bullet">Bullet</option><option value="daily">Daily</option>
                     </select>
                   </div>
                   <div class="field">
                     <label>New Rating</label>
-                    <input class="input" type="number" value="1200" min="100" max="3500" data-extra-field="new_rating">
+                    <input class="input" id="adm-adj-rating" type="number" value="${rapidInfo.rating}" min="100" max="3500" data-extra-field="new_rating">
                   </div>
+                </div>
+                <div class="field">
+                  <label>Provisional Status (?)</label>
+                  <select class="select" id="adm-adj-prov" data-extra-field="provisional">
+                    <option value="true" ${rapidInfo.provisional ? 'selected' : ''}>Provisional (?) — Tạm tính (ON)</option>
+                    <option value="false" ${!rapidInfo.provisional ? 'selected' : ''}>Confirmed (no ?) — Chính thức (OFF)</option>
+                  </select>
                 </div>
               `,
             });
+            const modalRoot = document.getElementById('modal-root');
+            const poolSel = modalRoot?.querySelector('#adm-adj-pool');
+            const ratingInp = modalRoot?.querySelector('#adm-adj-rating');
+            const provSel = modalRoot?.querySelector('#adm-adj-prov');
+            poolSel?.addEventListener('change', () => {
+              const info = detail[poolSel.value];
+              if (info && ratingInp) ratingInp.value = String(info.rating);
+              if (info && provSel) provSel.value = info.provisional ? 'true' : 'false';
+            });
+            const resModal = await modalPromise;
             if (!resModal) return;
             try {
-              await post(`/api/admin/users/${uid}/rating/adjust`, {
+              const payload = {
                 time_control: resModal.time_control,
                 new_rating: Number(resModal.new_rating),
                 reason: resModal.reason,
-              });
-              toast('Rating adjusted.', 'success');
+              };
+              if (resModal.provisional === 'true') payload.provisional = true;
+              else if (resModal.provisional === 'false') payload.provisional = false;
+              await post(`/api/admin/users/${uid}/rating/adjust`, payload);
+              toast('Rating and provisional status updated.', 'success');
               renderTab();
             } catch (err) {
               showError(err);
@@ -343,7 +375,8 @@ export async function renderAdmin(view) {
                   <select class="select" data-extra-field="role">
                     <option value="user" ${cur === 'user' ? 'selected' : ''}>user</option>
                     <option value="moderator" ${cur === 'moderator' ? 'selected' : ''}>moderator</option>
-                    <option value="admin" ${cur === 'admin' ? 'selected' : ''}>admin</option>
+                    <option value="subadmin" ${cur === 'subadmin' ? 'selected' : ''}>subadmin (less than admin)</option>
+                    <option value="admin" ${cur === 'admin' ? 'selected' : ''}>admin (full access)</option>
                   </select>
                 </div>
               `,
