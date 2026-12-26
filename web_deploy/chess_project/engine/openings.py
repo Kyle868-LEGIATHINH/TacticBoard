@@ -53,12 +53,10 @@ def find_opening(moves_uci: list[str]) -> OpeningLine | None:
 
 
 def is_book_move(moves_uci: list[str]) -> bool:
-    """Return True when the move sequence starts with a known opening line."""
+    """Return True while the whole sequence is still inside a known opening line."""
     sequence = tuple(moves_uci)
-    for prefix in OPENING_PREFIXES:
-        if len(prefix) <= len(sequence) and sequence[: len(prefix)] == prefix:
-            return True
-    # Also accept any move that continues a shorter prefix within 12 plies.
+    if not sequence:
+        return False
     for line in OPENINGS:
         if len(sequence) <= len(line.moves_uci) and sequence == line.moves_uci[: len(sequence)]:
             return True

@@ -296,30 +296,27 @@ def _engine_line_to_result(
     depth: int,
     movetime_ms: int | None,
 ) -> tuple[int | None, int, list[tuple[int, int, list[int]]], str]:
-    """Convert an external engine analysis into built-in SearchResult shapes."""
+    """Convert an external engine analysis into built-in SearchResult shapes.
+
+    Both Stockfish and the built-in searcher report scores from the side to
+    move's perspective, which is also the perspective SearchResult expects.
+    """
     legal = board.legal_moves()
     by_uci = {board.uci_for_move(move): move for move in legal}
     best_move = by_uci.get(analysis.best_move or "")
     if best_move is None and legal:
         best_move = legal[0]
 
-    def score_for(mover_side: int) -> int:
-        if analysis.mate_in is not None:
-            mate = MATE_SCORE - abs(analysis.mate_in) * 2
-            white_score = mate if analysis.mate_in > 0 else -mate
-        else:
-            white_score = analysis.score_cp or 0
-        return white_score if mover_side == WHITE else -white_score
+    def side_score(score_cp: int | None, mate_in: int | None) -> int:
+        if mate_in is not None:
+            mate = MATE_SCORE - abs(mate_in) * 2
+            return mate if mate_in > 0 else -mate
+        return int(score_cp or 0)
 
-    mover_score = score_for(board.turn)
+    mover_score = side_score(analysis.score_cp, analysis.mate_in)
     lines: list[tuple[int, int, list[int]]] = []
     for line in analysis.lines:
-        if line.mate_in is not None:
-            mate = MATE_SCORE - abs(line.mate_in) * 2
-            white_score = mate if line.mate_in > 0 else -mate
-        else:
-            white_score = line.score_cp or 0
-        mover_line_score = white_score if board.turn == WHITE else -white_score
+        mover_line_score = side_score(line.score_cp, line.mate_in)
         pv_moves: list[int] = []
         temp = board.copy()
         for uci in line.pv:
@@ -347,9 +344,6 @@ def _search_result_from_analysis(
     best_move, mover_score, lines, _engine = _engine_line_to_result(
         board, analysis, depth=depth, movetime_ms=movetime_ms
     )
-    mate_in = None
-    if analysis.mate_in is not None:
-        mate_in = analysis.mate_in if board.turn == WHITE else -analysis.mate_in
     pv = lines[0][2] if lines else ([] if best_move is None else [best_move])
     return SearchResult(
         best_move=best_move,
@@ -359,7 +353,7 @@ def _search_result_from_analysis(
         time_ms=analysis.time_ms,
         pv=pv,
         multipv=lines,
-        mate_in=mate_in,
+        mate_in=analysis.mate_in,
     )
 
 
@@ -517,6 +511,54 @@ def analyze_move(
     )
 
 
+def _terminal_search_result(board: Board) -> SearchResult | None:
+    """Return an immediate SearchResult for game-over positions without searching."""
+    outcome = board.outcome(claim_draw=False)
+    if outcome is None:
+        return None
+    side, _reason = outcome
+    if side == "draw":
+        return SearchResult(best_move=None, score=0, depth=0, nodes=0, time_ms=0, pv=[], multipv=[], mate_in=0)
+    # The side to move has been checkmated.
+    return SearchResult(
+        best_move=None,
+        score=-MATE_SCORE,
+        depth=0,
+        nodes=0,
+        time_ms=0,
+        pv=[],
+        multipv=[],
+        mate_in=0,
+    )
+
+
+def _evaluate_position_with_handle(
+    board: Board,
+    engine: Any | None,
+    searcher: Searcher,
+    *,
+    engine_name: str,
+    depth: int,
+    movetime_ms: int | None,
+    multi_pv: int,
+) -> tuple[SearchResult, str]:
+    """Evaluate one position reusing an open Stockfish process or built-in Searcher."""
+    terminal = _terminal_search_result(board)
+    if terminal is not None:
+        return terminal, engine_name
+    if engine is not None and engine_name == STOCKFISH_ENGINE:
+        analysis = engine.analyse(
+            board,
+            depth=depth,
+            movetime_ms=movetime_ms,
+            multipv=multi_pv,
+        )
+        result = _search_result_from_analysis(board, analysis, depth=depth, movetime_ms=movetime_ms)
+        return result, analysis.engine
+    result = searcher.search(board, depth=depth, movetime_ms=movetime_ms, multi_pv=multi_pv)
+    return result, ORIGINAL_MODEL
+
+
 def analyze_game(
     start_fen: str,
     moves_uci: list[str],
@@ -528,51 +570,173 @@ def analyze_game(
     binary: str | None = None,
     strength: Any = None,
 ) -> GameAnalysis:
+    """Analyze a full game reusing one engine process and evaluating each unique position once."""
     board = Board(start_fen)
-    engine = searcher or Searcher()
-    resolved, engine_message, _binary = select_engine(
+    local_searcher = searcher or Searcher()
+    resolved, engine_message, resolved_binary = select_engine(
         engine_preference,
         config_path=config_path,
         binary=binary,
     )
     engine_name = resolved
+    shared_engine: Any | None = None
+    if resolved == STOCKFISH_ENGINE:
+        try:
+            shared_engine = create_engine(
+                resolved,
+                config_path=config_path,
+                binary=resolved_binary,
+                strength=strength,
+            )
+            shared_engine.start()
+        except Exception as exc:
+            engine_message = str(exc) or engine_message
+            engine_name = ORIGINAL_MODEL
+            shared_engine = None
+
     reports: list[MoveReport] = []
     eval_graph: list[dict[str, object]] = [{"ply": 0, "eval": 0, "label": "Bắt đầu"}]
     history: list[str] = []
     opening_name: str | None = None
     from .openings import find_opening
-    for ply, uci in enumerate(moves_uci):
-        try:
-            move = board.parse_uci(uci)
-        except ValueError:
-            break
-        report = analyze_move(
-            board,
-            move,
-            depth=depth,
-            movetime_ms=movetime_ms,
-            history_uci=history,
-            searcher=engine,
-            engine_preference=engine_preference,
-            config_path=config_path,
-            binary=binary,
-            strength=strength,
-        )
-        engine_name = report.engine
-        report.ply = ply
-        reports.append(report)
-        history.append(board.uci_for_move(move))
-        board.make_move(move)
-        opening = find_opening(history)
-        if opening is not None:
-            opening_name = opening.name
-        eval_graph.append(
-            {
-                "ply": ply + 1,
-                "eval": max(-1000, min(1000, report.eval_after)),
-                "label": f"{report.move_number}{'.' if report.color == 'white' else '...'} {report.san}",
-            }
-        )
+
+    try:
+        before_result: SearchResult | None = None
+        if moves_uci:
+            before_result, engine_name = _evaluate_position_with_handle(
+                board,
+                shared_engine,
+                local_searcher,
+                engine_name=engine_name,
+                depth=depth,
+                movetime_ms=movetime_ms,
+                multi_pv=2,
+            )
+
+        for ply, uci in enumerate(moves_uci):
+            try:
+                move = board.parse_uci(uci)
+            except ValueError:
+                break
+            mover = board.turn
+            san = board.move_to_san(move)
+            if before_result is None:
+                before_result, engine_name = _evaluate_position_with_handle(
+                    board,
+                    shared_engine,
+                    local_searcher,
+                    engine_name=engine_name,
+                    depth=depth,
+                    movetime_ms=movetime_ms,
+                    multi_pv=2,
+                )
+            before_white = before_result.score if mover == WHITE else -before_result.score
+            multipv = before_result.multipv or [(move, before_result.score, before_result.pv)]
+            best_move = multipv[0][0]
+            best_score = multipv[0][1]
+            second_score = multipv[1][1] if len(multipv) > 1 else -MATE_SCORE
+            best_san = board.move_to_san(best_move) if best_move is not None else san
+            features = _move_features(board, move)
+            sacrifice = _is_sacrifice(board, move)
+            move_uci = board.uci_for_move(move)
+            best_uci = board.uci_for_move(best_move) if best_move is not None else move_uci
+            legal_before = set(board.legal_moves())
+            top_moves = []
+            for candidate, candidate_score, candidate_pv in multipv[:3]:
+                candidate_san = board.move_to_san(candidate)
+                top_moves.append(
+                    {
+                        "uci": board.uci_for_move(candidate),
+                        "san": candidate_san,
+                        "score": candidate_score,
+                        "score_text": format_score(candidate_score),
+                        "pv": [board.uci_for_move(m) if m in legal_before else "" for m in candidate_pv[:5]],
+                    }
+                )
+            pv_uci = [board.uci_for_move(m) for m in before_result.pv[:5] if m in legal_before]
+            move_number = board.fullmove_number
+
+            sequence = list(history)
+            sequence.append(move_uci)
+            book = is_book_move(sequence)
+
+            # Advance board once and evaluate the resulting position once;
+            # this result is reused as `before_result` for the next ply!
+            board.make_move(move)
+            after_result, engine_name = _evaluate_position_with_handle(
+                board,
+                shared_engine,
+                local_searcher,
+                engine_name=engine_name,
+                depth=depth,
+                movetime_ms=movetime_ms,
+                multi_pv=2,
+            )
+            after_white = after_result.score if board.turn == WHITE else -after_result.score
+            after_mover = _mover_perspective(after_white, mover)
+
+            loss = max(0, best_score - after_mover)
+            if best_score > MATE_THRESHOLD:
+                loss = max(loss, 300)
+            is_best = move == best_move or loss <= 5
+            if book:
+                loss = 0
+                is_best = True
+            classification = _classification(
+                board,
+                move,
+                loss,
+                best_score,
+                second_score,
+                after_mover,
+                book,
+                is_best,
+                features,
+                sacrifice,
+            )
+            mate_in = None
+            if best_score > MATE_THRESHOLD:
+                mate_in = (MATE_SCORE - best_score + 1) // 2
+            explanation = _explanation(classification, features, best_san, best_score, loss, mate_in)
+            report = MoveReport(
+                ply=ply,
+                move_number=move_number,
+                color="white" if mover == WHITE else "black",
+                uci=move_uci,
+                san=san,
+                classification=classification,
+                classification_vi=CLASSIFICATION_VI[classification],
+                loss_cp=loss,
+                eval_before=before_white,
+                eval_after=after_white,
+                best_uci=best_uci,
+                best_san=best_san,
+                best_eval=best_score,
+                accuracy=100.0 if book else centipawn_accuracy(loss),
+                explanation=explanation,
+                pv=pv_uci,
+                top_moves=top_moves,
+                engine=engine_name,
+            )
+            reports.append(report)
+            history.append(move_uci)
+            opening = find_opening(history)
+            if opening is not None:
+                opening_name = opening.name
+            eval_graph.append(
+                {
+                    "ply": ply + 1,
+                    "eval": max(-1000, min(1000, report.eval_after)),
+                    "label": f"{report.move_number}{'.' if report.color == 'white' else '...'} {report.san}",
+                }
+            )
+            before_result = after_result
+    finally:
+        if shared_engine is not None:
+            try:
+                shared_engine.close()
+            except Exception:
+                pass
     white_scores = [r.accuracy for r in reports if r.color == "white"]
     black_scores = [r.accuracy for r in reports if r.color == "black"]
     white_accuracy = round(sum(white_scores) / len(white_scores), 1) if white_scores else 0.0

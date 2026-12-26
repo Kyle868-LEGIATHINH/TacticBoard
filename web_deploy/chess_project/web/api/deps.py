@@ -107,9 +107,9 @@ def require_user(user: dict[str, Any] | None = Depends(current_user)) -> dict[st
 
 def require_staff(user: dict[str, Any] | None = Depends(current_user)) -> dict[str, Any]:
     if user is None:
-        raise HTTPException(status_code=403, detail="Administrator or moderator access required.")
-    if str(user.get("role") or "user") not in {"moderator", "admin"}:
-        raise HTTPException(status_code=403, detail="Administrator or moderator access required.")
+        raise HTTPException(status_code=403, detail="Administrator, sub-admin, or moderator access required.")
+    if str(user.get("role") or "user") not in {"moderator", "subadmin", "admin"}:
+        raise HTTPException(status_code=403, detail="Administrator, sub-admin, or moderator access required.")
     return user
 
 

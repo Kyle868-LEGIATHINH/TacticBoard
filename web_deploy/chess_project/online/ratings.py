@@ -565,6 +565,7 @@ class RatingService:
         new_rating: int,
         reason: str,
         reset: bool = False,
+        provisional: bool | None = None,
     ) -> dict[str, Any]:
         pool = rating_pool_for(time_control)
         current = self.get_rating(int(user_id), pool, tx=tx)
@@ -576,7 +577,10 @@ class RatingService:
         wins = 0 if reset else int(current["wins"])
         losses = 0 if reset else int(current["losses"])
         draws = 0 if reset else int(current["draws"])
-        provisional = 1 if games_played < int(RATING_CONFIG["placement_games"]) else 0
+        if provisional is None:
+            provisional_val = 1 if (reset or games_played < int(RATING_CONFIG["placement_games"])) else 0
+        else:
+            provisional_val = 1 if bool(provisional) else 0
         peak = float(clamped) if reset else max(float(current["peak_rating"]), float(clamped))
         season_id = self.active_season_id(tx)
 
@@ -589,13 +593,13 @@ class RatingService:
                 "INSERT INTO ratings "
                 "(user_id, time_control, rating, rd, volatility, games_played, wins, losses, draws, "
                 "provisional, peak_rating, season_id, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (int(user_id), pool, float(clamped), rd, vol, games_played, wins, losses, draws, provisional, peak, season_id, now_iso),
+                (int(user_id), pool, float(clamped), rd, vol, games_played, wins, losses, draws, provisional_val, peak, season_id, now_iso),
             )
         else:
             tx.execute(
                 "UPDATE ratings SET rating = ?, rd = ?, volatility = ?, games_played = ?, wins = ?, losses = ?, "
                 "draws = ?, provisional = ?, peak_rating = ?, updated_at = ? WHERE user_id = ? AND time_control = ?",
-                (float(clamped), rd, vol, games_played, wins, losses, draws, provisional, peak, now_iso, int(user_id), pool),
+                (float(clamped), rd, vol, games_played, wins, losses, draws, provisional_val, peak, now_iso, int(user_id), pool),
             )
         col = _LEGACY_COLUMN.get(pool, "rapid")
         if pool == "rapid":

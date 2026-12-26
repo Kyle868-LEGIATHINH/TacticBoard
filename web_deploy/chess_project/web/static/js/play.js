@@ -19,7 +19,7 @@ import {
   slamEffect,
   toast,
 } from './core.js';
-import { squareIndex, BoardView, pieceLetterFor, parseFen } from './board.js';
+import { BoardView, pieceLetterFor, parseFen } from './board.js';
 import {
   activeEngineFor,
   engineLabel,
@@ -87,7 +87,7 @@ export async function renderPlay(view, routeParam = '') {
     <div class="play-layout" id="play-layout">
       <section class="board-area" aria-label="Khu vực bàn cờ">
         <div class="board-shell-row">
-          <div class="eval-bar-wrap" id="eval-bar-wrap" title="Thanh đánh giá">
+          <div class="eval-bar-wrap" id="eval-bar-wrap" title="Thanh đánh giá" hidden>
             <div class="eval-bar"><div class="eval-bar-fill" id="eval-fill" style="height:50%"></div></div>
             <span class="eval-bar-label" id="eval-label">0.00</span>
           </div>
@@ -137,6 +137,18 @@ export async function renderPlay(view, routeParam = '') {
             </div>
           </div>
           <div class="move-list" id="move-list" style="padding:0 10px 8px"></div>
+        </div>
+        <div class="panel-section" id="admin-cheat-panel" hidden>
+          <div class="panel-body">
+            <div class="row between" style="margin-bottom:8px">
+              <span class="card-title">🛡 Admin Cheat / Assist</span>
+              <span class="badge purple">ADMIN ONLY</span>
+            </div>
+            <div class="row wrap" style="gap:6px">
+              <button class="btn btn-sm" id="btn-cheat-eval" type="button">Eval Bar: OFF</button>
+              <button class="btn btn-sm btn-primary" id="btn-cheat-best" type="button">🎯 Best Move</button>
+            </div>
+          </div>
         </div>
         <div class="panel-section" id="review-panel" hidden>
           <div class="panel-body">
@@ -251,10 +263,6 @@ export async function renderPlay(view, routeParam = '') {
     const bottomMs = topIsWhite ? blackMs : whiteMs;
     topClock.textContent = formatClock(topMs);
     bottomClock.textContent = formatClock(bottomMs);
-    // Highlight the side to move together with its clock.
-    const topTurn = topIsWhite ? 'white' : 'black';
-    qs('#bar-top', view)?.classList.toggle('active', !state.game.finished && state.game.turn === topTurn);
-    qs('#bar-bottom', view)?.classList.toggle('active', !state.game.finished && state.game.turn !== topTurn);
     topClock.classList.toggle('low', topMs < 20000);
     bottomClock.classList.toggle('low', bottomMs < 20000);
   }
@@ -425,13 +433,7 @@ export async function renderPlay(view, routeParam = '') {
       });
     });
     const active = list.querySelector('.move-cell.active');
-    // Scroll only the move list. scrollIntoView() also scrolls the whole page.
-    if (active) {
-      const box = list.getBoundingClientRect();
-      const cell = active.getBoundingClientRect();
-      if (cell.bottom > box.bottom) list.scrollTop += cell.bottom - box.bottom;
-      else if (cell.top < box.top) list.scrollTop -= box.top - cell.top;
-    }
+    if (active) active.scrollIntoView({ block: 'nearest' });
   }
 
   function pieceForSan(san) {
@@ -460,58 +462,11 @@ export async function renderPlay(view, routeParam = '') {
     }
   }
 
-  // Identifies one turn of one game.
-  function turnKey(game, turn, extraMoves = 0) {
-    const moves = game.move_number ?? (game.history_uci || []).length;
-    return `${game.id || game.public_id}:${moves + extraMoves}:${turn}`;
-  }
-
-  // True when a late reply describes an earlier position than the one on screen.
-  function isOutdated(game) {
-    const count = (g) => g.move_number ?? (g.history_uci || []).length;
-    const current = state.game;
-    return Boolean(current) && (current.id || current.public_id) === (game.id || game.public_id)
-      && count(current) > count(game);
-  }
-
   function syncClockBase(game) {
-    const now = Date.now();
-    const next = {
+    state.clockBase = {
       white: Number(game.white_time_ms) || 0,
       black: Number(game.black_time_ms) || 0,
-      at: now,
-      key: turnKey(game, game.turn),
-    };
-    const base = state.clockBase;
-    // A reply is already old when it arrives. Within the same turn, never give
-    // time back to the running clock.
-    if (!game.finished && base.key === next.key) {
-      const running = !game.stateless || (game.move_number || 0) >= 1;
-      const shown = base[game.turn] - (running ? now - base.at : 0);
-      next[game.turn] = Math.max(0, Math.min(next[game.turn], shown));
-    }
-    state.clockBase = next;
-  }
-
-  // Hand the clock to the opponent as soon as the move is made, without waiting
-  // for the server. Returns a function that undoes this if the move is rejected.
-  function passClock() {
-    const game = state.game;
-    const base = state.clockBase;
-    // Online clocks do not run before the first move.
-    const running = !game.stateless || (game.move_number || 0) >= 1;
-    const elapsed = running ? Date.now() - base.at : 0;
-    state.clockBase = { white: base.white, black: base.black, at: Date.now() };
-    state.clockBase[game.turn] = Math.max(0, base[game.turn] - elapsed);
-    state.clockBase.key = turnKey(game, game.turn === 'white' ? 'black' : 'white', 1);
-    const passed = { ...game, turn: game.turn === 'white' ? 'black' : 'white' };
-    state.game = passed;
-    updateClockDisplay();
-    return () => {
-      if (state.game !== passed) return; // A newer server state has arrived.
-      state.game = game;
-      state.clockBase = base;
-      updateClockDisplay();
+      at: Date.now(),
     };
   }
 
@@ -580,10 +535,16 @@ export async function renderPlay(view, routeParam = '') {
     qs('#opening-name', view).textContent = opening
       || (game.status === 'waiting' ? `Room ${game.room_code || ''} · Waiting for opponent…` : game.finished ? (game.status === 'aborted' ? 'Match Aborted' : 'Match Finished') : (game.stateless ? (game.rated ? 'Ranked Match' : 'Casual Online Match') : 'Ván đang diễn ra'));
 
-    const isOnlineLive = Boolean(game.stateless && !game.finished);
+    const isAdminCheat = store.user?.role === 'admin' && Boolean(store.featureFlags?.admin_cheat_mode);
+    const cheatPanel = qs('#admin-cheat-panel', view);
+    if (cheatPanel) cheatPanel.hidden = !isAdminCheat;
+    if (!isAdminCheat) state.cheatEvalOn = false;
+
     const evalWrap = qs('#eval-bar-wrap', view);
-    if (evalWrap) evalWrap.hidden = Boolean(game.stateless && game.eval_locked);
-    if (isOnlineLive) qs('#eval-lines-wrap', view).hidden = true;
+    if (evalWrap) evalWrap.hidden = !(state.review || (isAdminCheat && state.cheatEvalOn));
+    const evalLinesWrap = qs('#eval-lines-wrap', view);
+    if (evalLinesWrap && !(state.review || (isAdminCheat && state.cheatEvalOn))) evalLinesWrap.hidden = true;
+    if (isAdminCheat && state.cheatEvalOn && !silent && !game.finished) updateEvalFromGame(game);
 
     qs('#btn-takeback', view).hidden = Boolean(game.stateless);
     qs('#btn-takeback', view).disabled = game.finished || Boolean(game.stateless) || !['bot', 'practice', 'local'].includes(game.mode);
@@ -598,51 +559,46 @@ export async function renderPlay(view, routeParam = '') {
       state.gameEndShown = true;
       showGameOver(game);
     }
-    if (!silent && !game.stateless) updateEvalFromGame(game);
-  }
-
-  // Plays the player's own move at once, without waiting for the server.
-  function playOwnMoveSound(move) {
-    const board = state.board?.board;
-    if (!board) return;
-    const from = squareIndex(move.from);
-    const to = squareIndex(move.to);
-    const piece = (board[from] || '').toLowerCase();
-    const fileStep = Math.abs((from % 8) - (to % 8));
-    if (board[to] || (piece === 'p' && fileStep)) playSound('capture');
-    else if (piece === 'k' && fileStep > 1) playSound('castle');
-    else playSound('move');
-    const game = state.game;
-    state.soundedMove = `${game.id || game.public_id}:${(game.history_uci?.length || 0) + 1}`;
   }
 
   function playMoveSound(previous, game) {
     if (game.history_uci.length <= (previous.history_uci?.length || 0)) return;
     if (game.finished) return; // showGameOver plays the end or win sound.
-    const alreadyPlayed = state.soundedMove === `${game.id || game.public_id}:${game.history_uci.length}`;
     if (game.in_check) {
       playSound('check');
       return;
     }
-    if (alreadyPlayed) return;
     const san = game.history_san?.[game.history_san.length - 1] || game.last_move?.san || '';
     if (san.includes('x')) playSound('capture');
     else if (san.startsWith('O-O')) playSound('castle');
     else playSound('move');
   }
 
+  let evalRequestSeq = 0;
+
   async function updateEvalFromGame(game) {
     if (!game || game.finished) return;
+    const isAdminCheat = store.user?.role === 'admin' && Boolean(store.featureFlags?.admin_cheat_mode);
+    if (game.stateless && game.eval_locked && !isAdminCheat) return;
+    const reqId = ++evalRequestSeq;
+    const targetFen = game.fen;
+    const isBlackTurn = game.turn === 'black' || String(targetFen || '').split(/\s+/)[1] === 'b';
     try {
       const engine = activeEngineFor('analysis');
       const result = await post('/api/analysis/position', {
-        fen: game.fen,
+        fen: targetFen,
         engine,
         depth: 6,
-        movetime_ms: 450,
+        movetime_ms: 400,
         multipv: 3,
       });
-      updateEval(result.score_cp, result.mate_in);
+      if (reqId !== evalRequestSeq) return;
+      // Convert engine score (side-to-move perspective) to White's perspective for the vertical bar.
+      const rawCp = result.score_cp;
+      const rawMate = result.mate_in;
+      const whiteCp = rawCp !== null && rawCp !== undefined ? (isBlackTurn ? -Number(rawCp) : Number(rawCp)) : 0;
+      const whiteMate = rawMate !== null && rawMate !== undefined ? (isBlackTurn ? -Number(rawMate) : Number(rawMate)) : null;
+      updateEval(whiteCp, whiteMate);
       renderEvalLines(result);
     } catch {
       // Evaluation bar is best-effort; never block gameplay.
@@ -682,23 +638,15 @@ export async function renderPlay(view, routeParam = '') {
       }
     }
     if (game.stateless) {
-      playOwnMoveSound(move);
-    state.board?.previewMove(move);
-      const undoClock = passClock();
-      state.moveInFlight = true;
       try {
         const res = await post(`/api/online/games/${game.id}/move`, {
           uci: move.uci,
           expected_move_number: game.move_number,
         });
         const updated = res.game;
-        state.moveInFlight = false;
-        if (isOutdated(updated)) return;
         state.selectedMoveIndex = updated.history_uci.length - 1;
         applyGame(updated);
       } catch (error) {
-        state.moveInFlight = false;
-        undoClock();
         if (error && error.status === 409) {
           const fresh = await api(`/api/online/games/${game.id}`).catch(() => null);
           if (fresh?.game) applyGame(fresh.game, { animate: false });
@@ -709,24 +657,16 @@ export async function renderPlay(view, routeParam = '') {
       }
       return;
     }
-    playOwnMoveSound(move);
-    state.board?.previewMove(move);
-    const undoClock = passClock();
-    state.moveInFlight = true;
     try {
       const updated = await post(`/api/games/${game.public_id}/move`, {
         uci: move.uci,
         bot_speed: store.settings.botSpeed || 'human',
         bot_think_ms: Math.round((Number(store.settings.botThinkSeconds) || 2.5) * 1000),
       });
-      state.moveInFlight = false;
-      if (isOutdated(updated)) return;
       state.selectedMoveIndex = updated.history_uci.length - 1;
       applyGame(updated);
       if (state.premove) await tryPremove();
     } catch (error) {
-      state.moveInFlight = false;
-      undoClock();
       showError(error);
       if (state.board) state.board.setPosition(game.fen, {
         legalMoves: game.legal_moves || [],
@@ -844,17 +784,14 @@ export async function renderPlay(view, routeParam = '') {
 
   async function pollGame() {
     const game = state.game;
-    if (!game || game.finished || state.moveInFlight) return;
-    // With a live socket the server pushes changes, so polling is only a backup.
-    if (state.socket?.readyState === WebSocket.OPEN && Date.now() - (state.lastPollAt || 0) < 5000) return;
-    state.lastPollAt = Date.now();
+    if (!game || game.finished) return;
     if (game.stateless) {
       try {
         const res = store.user && game.viewer_color
           ? await post(`/api/online/games/${game.id}/heartbeat`, { connected: true })
           : await api(`/api/online/games/${game.id}`);
         const updated = res.game;
-        if (!updated || state.moveInFlight) return;
+        if (!updated) return;
         if (updated.finished || updated.status !== game.status || updated.move_number !== game.move_number || updated.draw_offer_by !== game.draw_offer_by) {
           applyGame(updated);
           if (state.premove && !updated.finished && updated.turn === updated.viewer_color) {
@@ -874,7 +811,6 @@ export async function renderPlay(view, routeParam = '') {
     }
     try {
       const updated = await post(`/api/games/${game.public_id}/sync`, {});
-      if (state.moveInFlight) return;
       if (updated.finished) {
         applyGame(updated);
       } else {
@@ -1033,7 +969,9 @@ export async function renderPlay(view, routeParam = '') {
     // Local games have two players on one screen, so any decisive result is a win.
     const celebrate = !aborted && !draw && (won || game.mode === 'local');
     if (celebrate && store.settings.winSound !== false) {
-      playSound(Math.random() < 0.5 ? 'win1' : 'win2');
+      playSound('win');
+    } else if (!aborted && !draw && !won) {
+      playSound('lose');
     } else {
       playSound('end');
     }
@@ -1699,6 +1637,8 @@ export async function renderPlay(view, routeParam = '') {
     const engine = activeEngineFor('review');
     toast(`Đang phân tích ván đấu bằng ${engineLabel(engine)}…`, 'info', 2600);
     qs('#review-panel', view).hidden = false;
+    const evalWrapOnReview = qs('#eval-bar-wrap', view);
+    if (evalWrapOnReview) evalWrapOnReview.hidden = false;
     qs('#review-coach', view).innerHTML = '<strong>Đang phân tích</strong><div>Vui lòng chờ trong giây lát…</div>';
     try {
       const review = await post('/api/analysis/review', {
@@ -1722,6 +1662,8 @@ export async function renderPlay(view, routeParam = '') {
     const review = state.review;
     if (!review) return;
     qs('#review-panel', view).hidden = false;
+    const evalWrapOnReview = qs('#eval-bar-wrap', view);
+    if (evalWrapOnReview) evalWrapOnReview.hidden = false;
     qs('#review-engine', view).textContent = review.engine_label || engineLabel(review.engine);
     qs('#review-summary', view).innerHTML = `
       <div class="accuracy-box white"><strong>${Number(review.white_accuracy || 0).toFixed(1)}%</strong><small>Độ chính xác Trắng</small></div>
@@ -1960,6 +1902,34 @@ export async function renderPlay(view, routeParam = '') {
   qs('#btn-new-game', view).addEventListener('click', openNewGameDialog);
   qs('#btn-resume', view).addEventListener('click', loadResumeGame);
   qs('#btn-hint', view).addEventListener('click', requestHint);
+  qs('#btn-cheat-eval', view)?.addEventListener('click', () => {
+    const isAdminCheat = store.user?.role === 'admin' && Boolean(store.featureFlags?.admin_cheat_mode);
+    if (!isAdminCheat) return;
+    state.cheatEvalOn = !state.cheatEvalOn;
+    const btn = qs('#btn-cheat-eval', view);
+    if (btn) btn.textContent = `Eval Bar: ${state.cheatEvalOn ? 'ON' : 'OFF'}`;
+    const evalWrap = qs('#eval-bar-wrap', view);
+    if (evalWrap) evalWrap.hidden = !(state.review || state.cheatEvalOn);
+    if (state.cheatEvalOn && state.game) updateEvalFromGame(state.game);
+    else if (!state.review) qs('#eval-lines-wrap', view).hidden = true;
+  });
+  qs('#btn-cheat-best', view)?.addEventListener('click', async () => {
+    const isAdminCheat = store.user?.role === 'admin' && Boolean(store.featureFlags?.admin_cheat_mode);
+    if (!isAdminCheat || !state.game || state.game.finished) return;
+    try {
+      const hint = await post('/api/analysis/hint', {
+        fen: state.game.fen,
+        engine: activeEngineFor('analysis'),
+        depth: 6,
+        movetime_ms: 450,
+        multipv: 3,
+      });
+      state.hintStage = 2;
+      showHint(hint);
+    } catch (err) {
+      showError(err);
+    }
+  });
   qs('#btn-flip', view).addEventListener('click', () => {
     state.board?.flip();
     renderPlayerBars(state.game || {});
