@@ -326,7 +326,10 @@ kbd {
   height: 50%; transition: height 0.45s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .eval-bar-label { font-family: var(--font-mono); font-size: 10px; color: var(--text-dim); writing-mode: vertical-rl; transform: rotate(180deg); }
-.board-stage { flex: 1; min-width: 0; position: relative; }
+.board-stage { flex: 1; min-width: 0; width: 100%; position: relative; }
+#board-host, #analysis-board-host, #puzzle-board-host, #watch-board-host, #learn-board-host {
+  display: block; width: 100%; min-width: 0;
+}
 .player-bar {
   display: flex; align-items: center; gap: 10px; padding: 7px 10px; margin: 0 0 6px;
   background: var(--panel); border: 1px solid var(--line); border-radius: 11px; min-height: 52px;
@@ -359,7 +362,7 @@ kbd {
   user-select: none; touch-action: none;
 }
 .board {
-  position: relative; width: 100%; height: 100%; display: grid;
+  position: absolute; inset: 8px; display: grid;
   grid-template-columns: repeat(8, 1fr); grid-template-rows: repeat(8, 1fr);
   border-radius: 9px; overflow: hidden;
 }
@@ -706,6 +709,7 @@ html[data-anim="slow"] .piece, html[data-anim="slow"] .piece-anim { transition-d
   .hero-main { padding: 20px; }
   .page-head h2 { font-size: 21px; }
   .board-frame { padding: 5px; border-radius: 11px; }
+  .board { inset: 5px; border-radius: 7px; }
   .arrows-layer { inset: 5px; width: calc(100% - 10px); height: calc(100% - 10px); }
   .player-bar { padding: 6px 8px; gap: 7px; }
   .player-bar img.avatar { width: 29px; height: 29px; }

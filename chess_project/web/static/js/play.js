@@ -2223,6 +2223,15 @@ export async function renderPlay(view, routeParam = '') {
   if (!state.game) {
     qs('#opening-name', view).textContent = 'Ready to Play';
     qs('#game-engine-note', view).textContent = 'Click Auto Match or Bot / Local Game to begin';
+    if (!state.board && boardHost) {
+      state.board = new BoardView(boardHost, {
+        orientation: 'white',
+        pieceSet: store.settings.pieceSet,
+        coords: store.settings.showCoordinates,
+        interactive: false,
+      });
+      state.board.setPosition('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1', { animate: false });
+    }
   }
 
   function onTabVisible() {
