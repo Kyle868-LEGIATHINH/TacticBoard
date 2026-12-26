@@ -251,6 +251,10 @@ export async function renderPlay(view, routeParam = '') {
     const bottomMs = topIsWhite ? blackMs : whiteMs;
     topClock.textContent = formatClock(topMs);
     bottomClock.textContent = formatClock(bottomMs);
+    // Highlight the side to move together with its clock.
+    const topTurn = topIsWhite ? 'white' : 'black';
+    qs('#bar-top', view)?.classList.toggle('active', !state.game.finished && state.game.turn === topTurn);
+    qs('#bar-bottom', view)?.classList.toggle('active', !state.game.finished && state.game.turn !== topTurn);
     topClock.classList.toggle('low', topMs < 20000);
     bottomClock.classList.toggle('low', bottomMs < 20000);
   }
@@ -456,12 +460,37 @@ export async function renderPlay(view, routeParam = '') {
     }
   }
 
+  // Identifies one turn of one game.
+  function turnKey(game, turn, extraMoves = 0) {
+    const moves = game.move_number ?? (game.history_uci || []).length;
+    return `${game.id || game.public_id}:${moves + extraMoves}:${turn}`;
+  }
+
+  // True when a late reply describes an earlier position than the one on screen.
+  function isOutdated(game) {
+    const count = (g) => g.move_number ?? (g.history_uci || []).length;
+    const current = state.game;
+    return Boolean(current) && (current.id || current.public_id) === (game.id || game.public_id)
+      && count(current) > count(game);
+  }
+
   function syncClockBase(game) {
-    state.clockBase = {
+    const now = Date.now();
+    const next = {
       white: Number(game.white_time_ms) || 0,
       black: Number(game.black_time_ms) || 0,
-      at: Date.now(),
+      at: now,
+      key: turnKey(game, game.turn),
     };
+    const base = state.clockBase;
+    // A reply is already old when it arrives. Within the same turn, never give
+    // time back to the running clock.
+    if (!game.finished && base.key === next.key) {
+      const running = !game.stateless || (game.move_number || 0) >= 1;
+      const shown = base[game.turn] - (running ? now - base.at : 0);
+      next[game.turn] = Math.max(0, Math.min(next[game.turn], shown));
+    }
+    state.clockBase = next;
   }
 
   // Hand the clock to the opponent as soon as the move is made, without waiting
@@ -474,6 +503,7 @@ export async function renderPlay(view, routeParam = '') {
     const elapsed = running ? Date.now() - base.at : 0;
     state.clockBase = { white: base.white, black: base.black, at: Date.now() };
     state.clockBase[game.turn] = Math.max(0, base[game.turn] - elapsed);
+    state.clockBase.key = turnKey(game, game.turn === 'white' ? 'black' : 'white', 1);
     const passed = { ...game, turn: game.turn === 'white' ? 'black' : 'white' };
     state.game = passed;
     updateClockDisplay();
@@ -649,6 +679,7 @@ export async function renderPlay(view, routeParam = '') {
         });
         const updated = res.game;
         state.moveInFlight = false;
+        if (isOutdated(updated)) return;
         state.selectedMoveIndex = updated.history_uci.length - 1;
         applyGame(updated);
       } catch (error) {
@@ -674,6 +705,7 @@ export async function renderPlay(view, routeParam = '') {
         bot_think_ms: Math.round((Number(store.settings.botThinkSeconds) || 2.5) * 1000),
       });
       state.moveInFlight = false;
+      if (isOutdated(updated)) return;
       state.selectedMoveIndex = updated.history_uci.length - 1;
       applyGame(updated);
       if (state.premove) await tryPremove();
