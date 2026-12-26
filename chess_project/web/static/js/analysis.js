@@ -18,6 +18,7 @@ import {
   toast,
 } from './core.js';
 import { BoardView, parseFen } from './board.js';
+import { analyzePositionWasm, isBrowserEngineAvailable } from './browser_engine.js';
 import {
   activeEngineFor,
   engineLabel,
@@ -803,7 +804,7 @@ export async function renderAnalysis(view) {
     qs('#btn-stop', view).disabled = true;
   }
 
-  function requestAnalysis() {
+  async function requestAnalysis() {
     if (state.socket) {
       try { state.socket.close(); } catch { /* noop */ }
     }
@@ -813,6 +814,21 @@ export async function renderAnalysis(view) {
     qs('#analysis-lines', view).innerHTML = '<div class="empty-state"><span class="spinner"></span> Đang tính toán…</div>';
     const engine = qs('#analysis-engine-select', view).value || state.engine;
     state.engine = engine;
+    if (engine === 'stockfish' && await isBrowserEngineAvailable()) {
+      try {
+        const analysis = await analyzePositionWasm({ fen: state.fen, depth: 14, movetimeMs: 1200, multipv: 3 });
+        qs('#analysis-depth', view).textContent = `Độ sâu ${analysis.depth || '—'}`;
+        renderLines(analysis.lines || [], analysis.engine_label || 'Stockfish WASM (CPU máy bạn)');
+        qs('#analysis-engine-badge', view).textContent = `Engine: ${analysis.engine_label} · ${analysis.score_text || ''}`;
+        updateEvalBar(analysis.score_cp, analysis.mate_in);
+        state.analysing = false;
+        qs('#btn-analyse', view).disabled = false;
+        qs('#btn-stop', view).disabled = true;
+        return;
+      } catch {
+        // Fall through to server WebSocket analysis.
+      }
+    }
     const socket = new WebSocket(wsUrl('/ws/analysis'));
     state.socket = socket;
     socket.onopen = () => {

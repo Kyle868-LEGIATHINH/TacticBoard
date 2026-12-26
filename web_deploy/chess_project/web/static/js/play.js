@@ -20,7 +20,7 @@ import {
   toast,
 } from './core.js';
 import { BoardView, pieceLetterFor, parseFen } from './board.js';
-import { analyzePositionLocalCpu } from './browser_engine.js';
+import { analyzePositionLocalCpu, analyzePositionWasm, isBrowserEngineAvailable } from './browser_engine.js';
 import {
   activeEngineFor,
   engineLabel,
@@ -550,6 +550,9 @@ export async function renderPlay(view, routeParam = '') {
       ? (Boolean(game.viewer_color) && game.viewer_color === game.turn)
       : (game.human_color === game.turn || !['bot', 'practice'].includes(game.mode));
     const fenChanged = !previous || previous.fen !== game.fen || state.cheatArrowsFen !== game.fen;
+    if (isMyTurn && (!previous || previous.fen !== game.fen || !state.turnStartedAt)) {
+      state.turnStartedAt = performance.now();
+    }
     if (!cheatActive || game.finished || !isMyTurn) {
       if (!isAdminCheat) state.cheatEvalOn = false;
       state.cheatArrowsFen = null;
@@ -722,21 +725,29 @@ export async function renderPlay(view, routeParam = '') {
     }
     const reqId = ++cheatRequestSeq;
     const targetFen = game.fen;
-    // Always run Stockfish at maximum strength (no skill cap, high depth & movetime).
+    // 1. Prefer Stockfish WASM running directly on the user's own CPU (Web Worker).
+    // 2. Otherwise use full-strength server Stockfish (no skill cap, depth 16).
     try {
-      const result = await post('/api/analysis/position', {
-        fen: targetFen,
-        moves_uci: game.history_uci || [],
-        engine: 'stockfish',
-        depth: 16,
-        movetime_ms: 1500,
-        multipv: 4,
-      });
+      let result;
+      if (await isBrowserEngineAvailable()) {
+        result = await analyzePositionWasm({ fen: targetFen, depth: 16, movetimeMs: 1500, multipv: 4 });
+        const localBook = analyzePositionLocalCpu(targetFen, { depth: 1, multipv: 1 });
+        result.defenses = localBook.defenses || [];
+      } else {
+        result = await post('/api/analysis/position', {
+          fen: targetFen,
+          moves_uci: game.history_uci || [],
+          engine: 'stockfish',
+          depth: 16,
+          movetime_ms: 1500,
+          multipv: 4,
+        });
+      }
       if (reqId !== cheatRequestSeq || state.game?.fen !== targetFen || state.cheatPaused) return;
       applyCheatArrowsFromResult(result);
     } catch (err) {
       console.warn('[admin_cheat_mode] Stockfish cheat analysis failed:', err);
-      // Fallback to local CPU only if server Stockfish is unreachable.
+      // Fallback to local CPU only if Stockfish is unreachable.
       if (reqId === cheatRequestSeq && state.game?.fen === targetFen && !state.cheatPaused) {
         try {
           applyCheatArrowsFromResult(analyzePositionLocalCpu(targetFen, { depth: 3, multipv: 4 }));
@@ -810,6 +821,9 @@ export async function renderPlay(view, routeParam = '') {
       }
     }
     if (game.stateless) {
+      const clientElapsedMs = state.turnStartedAt
+        ? Math.max(0, Math.round(performance.now() - state.turnStartedAt))
+        : null;
       playOwnMoveSound(move);
       state.board?.previewMove(move);
       state.board?.setInteractive(false);
@@ -817,6 +831,7 @@ export async function renderPlay(view, routeParam = '') {
         const res = await post(`/api/online/games/${game.id}/move`, {
           uci: move.uci,
           expected_move_number: game.move_number,
+          client_elapsed_ms: clientElapsedMs,
         });
         const updated = res.game;
         state.selectedMoveIndex = updated.history_uci.length - 1;

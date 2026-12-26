@@ -852,6 +852,7 @@ class StatelessGameService:
         uci: str,
         *,
         expected_move_number: int | None = None,
+        client_elapsed_ms: int | None = None,
         now: float | None = None,
     ) -> dict[str, Any]:
         moment = now if now is not None else time.time()
@@ -898,12 +899,23 @@ class StatelessGameService:
             w_ms, b_ms, _ = self._derived_clocks(game, moment)
             anchor = float(game["last_move_at"]) if game.get("last_move_at") is not None else moment
             elapsed_ms = max(0, int(round((moment - anchor) * 1000.0))) if move_number >= 1 else 0
+            # Safe Chess.com/Lichess-style lag compensation: refund network delay up to 1000ms
+            # per move while enforcing a minimum 100ms clock charge so clocks can never freeze.
+            lag_comp_ms = 0
+            if move_number >= 1 and client_elapsed_ms is not None:
+                try:
+                    safe_client_ms = max(100, int(client_elapsed_ms))
+                except (TypeError, ValueError):
+                    safe_client_ms = elapsed_ms
+                if safe_client_ms < elapsed_ms:
+                    max_refund = min(1000, max(0, elapsed_ms - 100))
+                    lag_comp_ms = min(max_refund, elapsed_ms - safe_client_ms)
             inc_ms = int(game.get("increment_seconds") or 0) * 1000
             if move_number >= 1:
                 if player_color == "white":
-                    w_ms += inc_ms
+                    w_ms += inc_ms + lag_comp_ms
                 else:
-                    b_ms += inc_ms
+                    b_ms += inc_ms + lag_comp_ms
 
             new_move_number = move_number + 1
             moves_uci.append(canonical_uci)

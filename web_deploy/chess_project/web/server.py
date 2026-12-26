@@ -125,7 +125,7 @@ def create_app(
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
         response.headers["Content-Security-Policy"] = (
-            "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+            "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; "
             "img-src 'self' data:; font-src 'self'; media-src 'self' data:; "
             "connect-src 'self' ws: wss: https://rest.ably.io https://realtime.ably.io wss://realtime.ably.io; "
             "worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"

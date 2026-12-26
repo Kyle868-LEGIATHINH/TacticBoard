@@ -342,6 +342,11 @@ async def submit_online_move(
     state = get_state(request)
     expected = payload.get("expected_move_number")
     exp_num = int(expected) if expected is not None else None
+    raw_client_ms = payload.get("client_elapsed_ms")
+    try:
+        client_elapsed_ms = int(raw_client_ms) if raw_client_ms is not None else None
+    except (TypeError, ValueError):
+        client_elapsed_ms = None
     uci = str(payload.get("uci") or "")
     try:
         game = state.online_games.submit_move(
@@ -349,6 +354,7 @@ async def submit_online_move(
             int(user["id"]),
             uci,
             expected_move_number=exp_num,
+            client_elapsed_ms=client_elapsed_ms,
         )
     except StatelessGameError as exc:
         raise _map_game_error(exc) from exc

@@ -61,6 +61,151 @@ export async function runBrowserUciSearch({ fen, movetimeMs = 500, depth = 12, s
   });
 }
 
+let sharedWorker = null;
+let sharedWorkerReady = null;
+let activeSearch = null;
+
+function ensureSharedWorker() {
+  if (sharedWorker) return sharedWorkerReady;
+  sharedWorker = new Worker(WORKER_SCRIPT_URL);
+  sharedWorkerReady = new Promise((resolve, reject) => {
+    const readyTimer = window.setTimeout(() => {
+      reject(new Error('Stockfish WASM worker failed to initialize.'));
+    }, 8000);
+    sharedWorker.onmessage = (event) => {
+      const text = String(event.data || '').trim();
+      if (!text) return;
+      if (text === 'uciok') {
+        sharedWorker.postMessage('isready');
+      } else if (text === 'readyok') {
+        window.clearTimeout(readyTimer);
+        resolve(sharedWorker);
+      } else if (activeSearch) {
+        activeSearch.onLine(text);
+      }
+    };
+    sharedWorker.onerror = (err) => {
+      window.clearTimeout(readyTimer);
+      sharedWorker = null;
+      sharedWorkerReady = null;
+      if (activeSearch) {
+        const s = activeSearch;
+        activeSearch = null;
+        s.reject(new Error(err?.message || 'Stockfish WASM worker error.'));
+      }
+      reject(new Error(err?.message || 'Stockfish WASM worker failed.'));
+    };
+    sharedWorker.postMessage('uci');
+  });
+  return sharedWorkerReady;
+}
+
+/**
+ * Parse UCI `info ... multipv N depth D score cp/mate V pv ...` lines into
+ * the same structured `lines` array used by POST /api/analysis/position.
+ */
+function parseMultiPvInfoLines(infoLines) {
+  const byPv = new Map();
+  for (const raw of infoLines) {
+    if (!raw.startsWith('info ') || !raw.includes(' pv ')) continue;
+    const mpvMatch = raw.match(/\bmultipv (\d+)/);
+    const depthMatch = raw.match(/\bdepth (\d+)/);
+    const cpMatch = raw.match(/\bscore cp (-?\d+)/);
+    const mateMatch = raw.match(/\bscore mate (-?\d+)/);
+    const pvIdx = raw.indexOf(' pv ');
+    const pv = pvIdx >= 0 ? raw.slice(pvIdx + 4).trim().split(/\s+/).filter(Boolean) : [];
+    if (!pv.length) continue;
+    const multipv = mpvMatch ? Number(mpvMatch[1]) : 1;
+    const depth = depthMatch ? Number(depthMatch[1]) : 0;
+    const score_cp = cpMatch ? Number(cpMatch[1]) : (mateMatch ? (Number(mateMatch[1]) > 0 ? 30000 : -30000) : 0);
+    const mate_in = mateMatch ? Number(mateMatch[1]) : null;
+    const score_text = mate_in !== null
+      ? (mate_in >= 0 ? `#${mate_in}` : `#-${Math.abs(mate_in)}`)
+      : `${score_cp >= 0 ? '+' : ''}${(score_cp / 100).toFixed(2)}`;
+    const prev = byPv.get(multipv);
+    if (!prev || depth >= prev.depth) {
+      byPv.set(multipv, { multipv, depth, score_cp, mate_in, score_text, uci: pv[0], san: pv[0], pv });
+    }
+  }
+  return Array.from(byPv.values()).sort((a, b) => a.multipv - b.multipv);
+}
+
+/**
+ * Run Stockfish WASM MultiPV analysis in a persistent Web Worker on the user's own CPU.
+ * Rejects cleanly when /static/assets/engine/stockfish.js is not installed.
+ */
+export async function analyzePositionWasm({ fen, depth = 14, movetimeMs = 1200, multipv = 4 } = {}) {
+  const available = await isBrowserEngineAvailable();
+  if (!available) {
+    throw new Error('Stockfish WASM bundle not installed.');
+  }
+  const worker = await ensureSharedWorker();
+  if (activeSearch) {
+    worker.postMessage('stop');
+    activeSearch.reject(new Error('Superseded by newer search.'));
+    activeSearch = null;
+  }
+  return new Promise((resolve, reject) => {
+    const infoLines = [];
+    const timer = window.setTimeout(() => {
+      try { worker.postMessage('stop'); } catch { /* noop */ }
+      if (activeSearch) activeSearch = null;
+      const parsed = parseMultiPvInfoLines(infoLines);
+      if (parsed.length) {
+        const best = parsed[0];
+        resolve({
+          ok: true,
+          engine: 'stockfish_wasm',
+          engine_label: 'Stockfish WASM (CPU máy bạn)',
+          fen,
+          depth: best.depth,
+          score_cp: best.score_cp,
+          mate_in: best.mate_in,
+          score_text: best.score_text,
+          best_move: best.uci,
+          lines: parsed,
+          defenses: [],
+        });
+      } else {
+        reject(new Error('Stockfish WASM timed out.'));
+      }
+    }, Math.max(3000, movetimeMs + 2500));
+
+    activeSearch = {
+      onLine: (text) => {
+        if (text.startsWith('info ')) {
+          infoLines.push(text);
+        } else if (text.startsWith('bestmove ')) {
+          window.clearTimeout(timer);
+          activeSearch = null;
+          const parsed = parseMultiPvInfoLines(infoLines);
+          const best = parsed[0] || { depth: 0, score_cp: 0, mate_in: null, score_text: '+0.00', uci: null };
+          resolve({
+            ok: true,
+            engine: 'stockfish_wasm',
+            engine_label: 'Stockfish WASM (CPU máy bạn)',
+            fen,
+            depth: best.depth,
+            score_cp: best.score_cp,
+            mate_in: best.mate_in,
+            score_text: best.score_text,
+            best_move: best.uci,
+            lines: parsed,
+            defenses: [],
+          });
+        }
+      },
+      reject: (err) => {
+        window.clearTimeout(timer);
+        reject(err);
+      },
+    };
+    worker.postMessage(`setoption name MultiPV value ${Math.max(1, Math.min(5, Number(multipv) || 4))}`);
+    worker.postMessage(`position fen ${fen}`);
+    worker.postMessage(`go depth ${depth} movetime ${movetimeMs}`);
+  });
+}
+
 // ---------------- Fast Built-in Local CPU Engine ----------------
 
 const PIECE_VAL = { p: 100, n: 320, b: 330, r: 500, q: 900, k: 20000 };
