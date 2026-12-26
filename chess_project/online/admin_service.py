@@ -12,7 +12,7 @@ from .afk import AfkService
 from .config import FEATURE_FLAG_DEFAULTS, RATING_CONFIG
 from .matchmaking import MatchmakingService
 from .migrations.runner import current_version
-from .ratings import RatingService
+from .ratings import RATING_STATUS_PRESETS, RatingService, rating_status_for_rd
 from .sessions import LoginThrottle
 from .stateless_games import ACTIVE_ONLINE_WHERE, StatelessGameService
 
@@ -176,6 +176,8 @@ class AdminService:
                     "rating": info["rating"],
                     "provisional": bool(info["provisional"]),
                     "games_played": int(info["games_played"]),
+                    "rd": round(float(info["rd"]), 1),
+                    "rating_status": rating_status_for_rd(float(info["rd"])),
                 }
                 for pool, info in all_r.items()
             }
@@ -308,6 +310,7 @@ class AdminService:
         new_rating: int | None = None,
         reason: str,
         provisional: bool | None = None,
+        rating_status: str | None = None,
     ) -> dict[str, Any]:
         staff = self._require_staff(actor)
         clean_reason = _require_reason(reason)
@@ -315,6 +318,15 @@ class AdminService:
         if target is None:
             raise AdminError("Target user not found.")
         self._ensure_can_act_on(staff, target)
+
+        preset: dict[str, Any] | None = None
+        if rating_status:
+            key = str(rating_status).strip().lower()
+            preset = RATING_STATUS_PRESETS.get(key)
+            if preset is None:
+                raise AdminError(f"Unknown rating_status: {rating_status}")
+            if provisional is None:
+                provisional = bool(preset["provisional"])
 
         with self.db.transaction() as tx:
             before = self.ratings.get_rating(int(target_user_id), time_control, tx=tx)
@@ -327,6 +339,7 @@ class AdminService:
                 reason=clean_reason,
                 reset=False,
                 provisional=provisional,
+                rd=float(preset["rd"]) if preset is not None else None,
             )
             self._audit_tx(
                 tx,
@@ -339,10 +352,14 @@ class AdminService:
                     "time_control": after["time_control"],
                     "old_rating": before["rating"],
                     "new_rating": after["rating"],
+                    "old_rd": round(float(before["rd"]), 1),
+                    "new_rd": round(float(after["rd"]), 1),
+                    "rating_status": str(rating_status).strip().lower() if preset else None,
                     "old_provisional": bool(before["provisional"]),
                     "new_provisional": bool(after["provisional"]),
                 },
             )
+        after["rating_status"] = rating_status_for_rd(float(after["rd"]))
         return after
 
     def reset_rating(

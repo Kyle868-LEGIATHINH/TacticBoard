@@ -418,7 +418,15 @@ export async function renderAnalysis(view) {
       });
     });
     const activeCell = list.querySelector('.move-cell.active');
-    if (activeCell) activeCell.scrollIntoView({ block: 'nearest' });
+    if (activeCell) {
+      const listRect = list.getBoundingClientRect();
+      const actRect = activeCell.getBoundingClientRect();
+      if (actRect.top < listRect.top) {
+        list.scrollTop += actRect.top - listRect.top;
+      } else if (actRect.bottom > listRect.bottom) {
+        list.scrollTop += actRect.bottom - listRect.bottom;
+      }
+    }
   }
 
   function jumpToPly(plies) {

@@ -78,7 +78,7 @@ export async function renderHome(view) {
             <span>Rapid Rating</span>
             ${rapid?.rank ? rankBadgeHtml(rapid.rank) : ''}
           </div>
-          <strong>${rapid?.rating ?? user?.ratings?.rapid ?? 1200}</strong>
+          <strong>${rapid?.rating ?? user?.ratings?.rapid ?? 100}</strong>
           <span>${user ? esc(user.display_name || user.username) : 'Sign in to track ranked Elo'}</span>
         </div>
         <div class="stat-tile">
@@ -86,7 +86,7 @@ export async function renderHome(view) {
             <span>Blitz · Bullet</span>
             ${blitz?.rank ? rankBadgeHtml(blitz.rank) : ''}
           </div>
-          <strong>${blitz?.rating ?? 1200} / ${bullet?.rating ?? 1200}</strong>
+          <strong>${blitz?.rating ?? 100} / ${bullet?.rating ?? 100}</strong>
           <span>Glicko-2 per time control</span>
         </div>
         <div class="stat-tile">
@@ -468,7 +468,7 @@ export async function renderProfile(view, usernameParam = '') {
           <p class="small muted" style="margin-top:4px">${ratings.rapid?.rank ? rankBadgeHtml(ratings.rapid.rank) : ''}</p>
           <div class="rating-grid">
             ${['bullet', 'blitz', 'rapid', 'daily'].map((pool) => {
-              const r = ratings[pool] || { rating: 1200, games_played: 0, provisional: true, rank: { name: 'Gold' } };
+              const r = ratings[pool] || { rating: 100, games_played: 0, provisional: true, rank: { name: 'Bronze' } };
               return `
                 <div class="rating-box">
                   <strong>${r.rating}${r.provisional ? '<span title="Rating tạm tính (provisional)">?</span>' : ''}</strong>

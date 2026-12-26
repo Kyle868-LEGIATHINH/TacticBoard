@@ -103,8 +103,9 @@ async def admin_adjust_rating(
     state = get_state(request)
     raw_rating = payload.get("new_rating")
     raw_prov = payload.get("provisional")
-    if raw_rating is None and raw_prov is None:
-        raise HTTPException(status_code=400, detail="new_rating or provisional is required.")
+    raw_status = str(payload.get("rating_status") or "").strip().lower() or None
+    if raw_rating is None and raw_prov is None and raw_status is None:
+        raise HTTPException(status_code=400, detail="new_rating, provisional, or rating_status is required.")
     provisional: bool | None = None
     if isinstance(raw_prov, bool):
         provisional = raw_prov
@@ -122,6 +123,7 @@ async def admin_adjust_rating(
             new_rating=int(raw_rating) if raw_rating is not None else None,
             reason=str(payload.get("reason") or ""),
             provisional=provisional,
+            rating_status=raw_status,
         )
         return {"rating": rating}
     except Exception as exc:

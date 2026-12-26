@@ -274,15 +274,28 @@ export async function renderAdmin(view) {
           });
         });
 
+        const RATING_STATUS_INFO = {
+          new: { label: 'Tài khoản mới (RD 350)', hint: 'Thắng +40→+140 · Hòa ±20–60 · Thua -40→-140', prov: 'true' },
+          unstable: { label: 'Rating chưa ổn định (RD 210)', hint: 'Thắng +20→+70 · Hòa ±10–30 · Thua -20→-70', prov: 'true' },
+          moderate: { label: 'Đã chơi tương đối nhiều (RD 100)', hint: 'Thắng +8→+25 · Hòa ±5 · Thua -8→-25', prov: 'false' },
+          stable: { label: 'Rating ổn định (RD 60)', hint: 'Thắng +5→+15 · Hòa ±3 · Thua -5→-15', prov: 'false' },
+          returning: { label: 'Lâu ngày quay lại (RD 280)', hint: 'Có thể tăng/giảm mạnh và biến động khi hòa', prov: 'true' },
+        };
+
         qsa('[data-adj-rating]', body).forEach((btn) => {
           btn.addEventListener('click', async () => {
             const uid = Number(btn.dataset.adjRating);
             const targetUser = userMap.get(uid);
             const detail = targetUser?.ratings_detail || {};
-            const rapidInfo = detail.rapid || { rating: targetUser?.ratings?.rapid ?? targetUser?.elo ?? 1200, provisional: false };
+            const rapidInfo = detail.rapid || {
+              rating: targetUser?.ratings?.rapid ?? targetUser?.elo ?? 100,
+              provisional: true,
+              rating_status: 'new',
+            };
+            const curStatus = rapidInfo.rating_status || (rapidInfo.provisional ? 'new' : 'moderate');
             const modalPromise = promptActionModal({
               title: `Adjust Rating · User #${uid}`,
-              description: 'Adjust rating and/or provisional (?) status (rating tạm tính).',
+              description: 'Chỉnh Elo, Tình trạng tài khoản (mức cộng/trừ ELO theo Glicko-2) và dấu tạm tính (?).',
               extraFieldsHtml: `
                 <div class="grid two">
                   <div class="field">
@@ -298,6 +311,15 @@ export async function renderAdmin(view) {
                   </div>
                 </div>
                 <div class="field">
+                  <label>Tình trạng tài khoản (mức cộng/trừ ELO)</label>
+                  <select class="select" id="adm-adj-status" data-extra-field="rating_status">
+                    ${Object.entries(RATING_STATUS_INFO).map(([k, info]) => `
+                      <option value="${k}" ${curStatus === k ? 'selected' : ''}>${esc(info.label)}</option>
+                    `).join('')}
+                  </select>
+                  <small class="muted" id="adm-adj-status-hint" style="display:block;margin-top:4px">${esc(RATING_STATUS_INFO[curStatus]?.hint || '')}</small>
+                </div>
+                <div class="field">
                   <label>Provisional Status (?)</label>
                   <select class="select" id="adm-adj-prov" data-extra-field="provisional">
                     <option value="true" ${rapidInfo.provisional ? 'selected' : ''}>Provisional (?) — Tạm tính (ON)</option>
@@ -309,11 +331,23 @@ export async function renderAdmin(view) {
             const modalRoot = document.getElementById('modal-root');
             const poolSel = modalRoot?.querySelector('#adm-adj-pool');
             const ratingInp = modalRoot?.querySelector('#adm-adj-rating');
+            const statusSel = modalRoot?.querySelector('#adm-adj-status');
+            const statusHint = modalRoot?.querySelector('#adm-adj-status-hint');
             const provSel = modalRoot?.querySelector('#adm-adj-prov');
+            statusSel?.addEventListener('change', () => {
+              const info = RATING_STATUS_INFO[statusSel.value];
+              if (statusHint) statusHint.textContent = info?.hint || '';
+              if (info && provSel) provSel.value = info.prov;
+            });
             poolSel?.addEventListener('change', () => {
               const info = detail[poolSel.value];
               if (info && ratingInp) ratingInp.value = String(info.rating);
               if (info && provSel) provSel.value = info.provisional ? 'true' : 'false';
+              if (info && statusSel) {
+                const st = info.rating_status || (info.provisional ? 'new' : 'moderate');
+                statusSel.value = st;
+                if (statusHint) statusHint.textContent = RATING_STATUS_INFO[st]?.hint || '';
+              }
             });
             const resModal = await modalPromise;
             if (!resModal) return;
@@ -321,12 +355,13 @@ export async function renderAdmin(view) {
               const payload = {
                 time_control: resModal.time_control,
                 new_rating: Number(resModal.new_rating),
+                rating_status: resModal.rating_status,
                 reason: resModal.reason,
               };
               if (resModal.provisional === 'true') payload.provisional = true;
               else if (resModal.provisional === 'false') payload.provisional = false;
               await post(`/api/admin/users/${uid}/rating/adjust`, payload);
-              toast('Rating and provisional status updated.', 'success');
+              toast('Rating and account status updated.', 'success');
               renderTab();
             } catch (err) {
               showError(err);

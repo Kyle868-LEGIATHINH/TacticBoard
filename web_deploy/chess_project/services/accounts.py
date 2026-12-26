@@ -457,7 +457,7 @@ class AccountService:
         engine_key = "original" if opponent_engine in {None, "original", "builtin"} else "stockfish"
         elo_column = f"elo_{engine_key}"
         current = self.db.fetch_one(f"SELECT {elo_column} AS rating FROM users WHERE id = ?", (user_id,))
-        engine_rating = max(100, min(3500, int(current["rating"]) + delta)) if current else 1200
+        engine_rating = max(100, min(3500, int(current["rating"]) + delta)) if current else 100
         self.db.execute(f"UPDATE users SET {elo_column} = ? WHERE id = ?", (engine_rating, user_id))
         if delta > 0:
             outcome = "win"

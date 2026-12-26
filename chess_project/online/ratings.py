@@ -16,6 +16,64 @@ _LEGACY_COLUMN = {
     "daily": "daily",
 }
 
+# Account rating stability presets matching Chess.com-style Elo swing tiers.
+# Each preset sets Glicko-2 RD (Rating Deviation) and provisional flag.
+RATING_STATUS_PRESETS: dict[str, dict[str, Any]] = {
+    "new": {
+        "label": "Tài khoản mới",
+        "rd": 350.0,
+        "provisional": True,
+        "win_range": "+40 đến +140",
+        "draw_range": "Có thể ±20–60",
+        "loss_range": "-40 đến -140",
+    },
+    "unstable": {
+        "label": "Rating chưa ổn định",
+        "rd": 210.0,
+        "provisional": True,
+        "win_range": "+20 đến +70",
+        "draw_range": "Có thể ±10–30",
+        "loss_range": "-20 đến -70",
+    },
+    "moderate": {
+        "label": "Đã chơi tương đối nhiều",
+        "rd": 100.0,
+        "provisional": False,
+        "win_range": "+8 đến +25",
+        "draw_range": "Khoảng -5 đến +5",
+        "loss_range": "-8 đến -25",
+    },
+    "stable": {
+        "label": "Rating ổn định",
+        "rd": 60.0,
+        "provisional": False,
+        "win_range": "+5 đến +15",
+        "draw_range": "Khoảng -3 đến +3",
+        "loss_range": "-5 đến -15",
+    },
+    "returning": {
+        "label": "Lâu ngày quay lại",
+        "rd": 280.0,
+        "provisional": True,
+        "win_range": "Có thể tăng mạnh",
+        "draw_range": "Có thể biến động",
+        "loss_range": "Có thể giảm mạnh",
+    },
+}
+
+
+def rating_status_for_rd(rd: float) -> str:
+    val = float(rd)
+    if val >= 320.0:
+        return "new"
+    if val >= 250.0:
+        return "returning"
+    if val >= 155.0:
+        return "unstable"
+    if val >= 80.0:
+        return "moderate"
+    return "stable"
+
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -34,6 +92,7 @@ def glicko2_update(
     score: float,
     *,
     tau: float | None = None,
+    clamp: bool = True,
 ) -> tuple[float, float, float]:
     """Compute a single-game Glicko-2 update (Mark Glickman's reference algorithm)."""
     tau_val = float(tau if tau is not None else RATING_CONFIG["tau"])
@@ -86,7 +145,8 @@ def glicko2_update(
     new_phi = 1.0 / math.sqrt((1.0 / (phi_star**2)) + (1.0 / v))
     new_mu = mu + (new_phi**2) * g_phi * (score - expected)
 
-    new_rating = _clamp_rating(1500.0 + _GLICKO_SCALE * new_mu)
+    raw_new_rating = 1500.0 + _GLICKO_SCALE * new_mu
+    new_rating = _clamp_rating(raw_new_rating) if clamp else raw_new_rating
     new_rd = max(float(RATING_CONFIG["min_rd"]), min(float(RATING_CONFIG["max_rd"]), _GLICKO_SCALE * new_phi))
     new_vol = max(0.01, min(0.2, new_vol))
     return new_rating, new_rd, new_vol
@@ -130,7 +190,7 @@ class RatingService:
             if user_row is not None:
                 col = _LEGACY_COLUMN.get(pool, "rapid")
                 legacy_val = int(user_row[col] or 0)
-                if legacy_val >= 100 and legacy_val != 1200:
+                if legacy_val >= int(RATING_CONFIG["min_rating"]):
                     init_rating = float(legacy_val)
             tier = rank_for_rating(init_rating)
             return {
@@ -191,6 +251,7 @@ class RatingService:
             opponent["rating_exact"],
             opponent["rd"],
             score,
+            clamp=False,
         )
         return new_r - player["rating_exact"], new_rd, new_vol
 
@@ -566,12 +627,18 @@ class RatingService:
         reason: str,
         reset: bool = False,
         provisional: bool | None = None,
+        rd: float | None = None,
     ) -> dict[str, Any]:
         pool = rating_pool_for(time_control)
         current = self.get_rating(int(user_id), pool, tx=tx)
         clamped = int(round(_clamp_rating(float(new_rating))))
         now_iso = _now_iso()
-        rd = float(RATING_CONFIG["initial_rd"]) if reset else float(current["rd"])
+        if reset:
+            next_rd = float(RATING_CONFIG["initial_rd"])
+        elif rd is not None:
+            next_rd = max(float(RATING_CONFIG["min_rd"]), min(float(RATING_CONFIG["max_rd"]), float(rd)))
+        else:
+            next_rd = float(current["rd"])
         vol = float(RATING_CONFIG["initial_volatility"]) if reset else float(current["volatility"])
         games_played = 0 if reset else int(current["games_played"])
         wins = 0 if reset else int(current["wins"])
@@ -593,13 +660,13 @@ class RatingService:
                 "INSERT INTO ratings "
                 "(user_id, time_control, rating, rd, volatility, games_played, wins, losses, draws, "
                 "provisional, peak_rating, season_id, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (int(user_id), pool, float(clamped), rd, vol, games_played, wins, losses, draws, provisional_val, peak, season_id, now_iso),
+                (int(user_id), pool, float(clamped), next_rd, vol, games_played, wins, losses, draws, provisional_val, peak, season_id, now_iso),
             )
         else:
             tx.execute(
                 "UPDATE ratings SET rating = ?, rd = ?, volatility = ?, games_played = ?, wins = ?, losses = ?, "
                 "draws = ?, provisional = ?, peak_rating = ?, updated_at = ? WHERE user_id = ? AND time_control = ?",
-                (float(clamped), rd, vol, games_played, wins, losses, draws, provisional_val, peak, now_iso, int(user_id), pool),
+                (float(clamped), next_rd, vol, games_played, wins, losses, draws, provisional_val, peak, now_iso, int(user_id), pool),
             )
         col = _LEGACY_COLUMN.get(pool, "rapid")
         if pool == "rapid":
@@ -619,7 +686,7 @@ class RatingService:
                 float(current["rating"]),
                 float(clamped),
                 float(current["rd"]),
-                rd,
+                next_rd,
                 float(current["volatility"]),
                 vol,
                 delta,

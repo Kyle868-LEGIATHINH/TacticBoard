@@ -599,19 +599,25 @@ class GameService:
             ),
         )
         session.id = game_id
-        for user_id, color, opponent, opponent_elo in (
-            (session.white_id, "white", session.black_name, session.black_elo),
-            (session.black_id, "black", session.white_name, session.white_elo),
+        for user_id, color, opponent, player_elo, opponent_elo in (
+            (session.white_id, "white", session.black_name, session.white_elo, session.black_elo),
+            (session.black_id, "black", session.white_name, session.black_elo, session.white_elo),
         ):
             if user_id is None:
                 continue
             if session.result == "1/2-1/2":
                 outcome = "draw"
-                delta = 0
+                score = 0.5
             else:
                 won = (session.result == "1-0" and color == "white") or (session.result == "0-1" and color == "black")
                 outcome = "win" if won else "loss"
-                delta = 12 if won else -12
+                score = 1.0 if won else 0.0
+            expected = 1.0 / (1.0 + 10.0 ** ((float(opponent_elo or 100) - float(player_elo or 100)) / 400.0))
+            delta = int(round(32.0 * (score - expected)))
+            if score == 1.0 and delta < 1:
+                delta = 1
+            elif score == 0.0 and delta > -1:
+                delta = -1
             self.db.execute(
                 """
                 INSERT OR REPLACE INTO game_history

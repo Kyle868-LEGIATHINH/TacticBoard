@@ -71,7 +71,7 @@ RANKS: tuple[dict[str, Any], ...] = (
 
 RATING_CONFIG: dict[str, Any] = {
     "system": os.environ.get("RATING_SYSTEM", "glicko2").strip().lower() or "glicko2",
-    "initial_rating": _env_int("RATING_INITIAL", 1200),
+    "initial_rating": _env_int("RATING_INITIAL", 100),
     "initial_rd": _env_float("RATING_INITIAL_RD", 350.0),
     "min_rd": _env_float("RATING_MIN_RD", 45.0),
     "max_rd": _env_float("RATING_MAX_RD", 350.0),

@@ -434,7 +434,16 @@ export async function renderPlay(view, routeParam = '') {
       });
     });
     const active = list.querySelector('.move-cell.active');
-    if (active) active.scrollIntoView({ block: 'nearest' });
+    if (active) {
+      // Scroll only the move-list container itself, never the whole page (fixes mobile jump on every move).
+      const listRect = list.getBoundingClientRect();
+      const actRect = active.getBoundingClientRect();
+      if (actRect.top < listRect.top) {
+        list.scrollTop += actRect.top - listRect.top;
+      } else if (actRect.bottom > listRect.bottom) {
+        list.scrollTop += actRect.bottom - listRect.bottom;
+      }
+    }
   }
 
   function pieceForSan(san) {
@@ -2216,6 +2225,32 @@ export async function renderPlay(view, routeParam = '') {
     qs('#game-engine-note', view).textContent = 'Click Auto Match or Bot / Local Game to begin';
   }
 
+  function onTabVisible() {
+    if (document.hidden) return;
+    // Immediately re-paint board & arrows so returning from another tab never looks blank.
+    if (state.board) {
+      state.board.render();
+    }
+    const game = state.game;
+    if (!game || game.finished) return;
+    if (game.stateless) {
+      state.wsBackoffMs = 1000;
+      if (state.wsReconnectTimer) {
+        window.clearTimeout(state.wsReconnectTimer);
+        state.wsReconnectTimer = null;
+      }
+      if (!state.socket || state.socket.readyState !== WebSocket.OPEN) {
+        connectOnlineSocket(game.id);
+      }
+    } else if (game.public_id && (!state.socket || state.socket.readyState !== WebSocket.OPEN)) {
+      connectSocket(game.public_id);
+    }
+    pollGame();
+  }
+
+  document.addEventListener('visibilitychange', onTabVisible);
+  window.addEventListener('pageshow', onTabVisible);
+
   setCleanup(() => {
     stopTimers();
     stopMatchmakingPoll();
@@ -2226,6 +2261,8 @@ export async function renderPlay(view, routeParam = '') {
     if (state.socket) {
       try { state.socket.close(); } catch { /* noop */ }
     }
+    document.removeEventListener('visibilitychange', onTabVisible);
+    window.removeEventListener('pageshow', onTabVisible);
     document.removeEventListener('keydown', onKeyDown);
     if (state.board) state.board.destroy();
   });
