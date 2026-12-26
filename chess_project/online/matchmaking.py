@@ -271,6 +271,12 @@ class MatchmakingService:
         best_tc: str | None = None
         best_diff: int = 10**9
 
+        # Also track closest compatible candidate regardless of Elo window so that
+        # when the server is low on players, 2+ searching players still get paired.
+        fallback_candidate: dict[str, Any] | None = None
+        fallback_tc: str | None = None
+        fallback_diff: int = 10**9
+
         for row in candidates:
             cand = dict(row)
             cand_id = int(cand["user_id"])
@@ -280,13 +286,19 @@ class MatchmakingService:
             cand_wait = max(0.0, now - float(cand["joined_at"]))
             cand_window = _allowed_window(cand_wait)
             diff = abs(seeker_rating - int(cand["rating"]))
-            if diff > max(seeker_window, cand_window):
-                continue
 
             try:
                 self._validate_eligible_tx(tx, cand_id, ranked=ranked, now=now)
             except MatchmakingError:
                 tx.execute("DELETE FROM matchmaking_queue WHERE user_id = ?", (cand_id,))
+                continue
+
+            if diff < fallback_diff:
+                fallback_diff = diff
+                fallback_candidate = cand
+                fallback_tc = resolved_tc
+
+            if diff > max(seeker_window, cand_window):
                 continue
 
             max_wait = max(seeker_wait, cand_wait)
@@ -297,6 +309,12 @@ class MatchmakingService:
                 best_diff = diff
                 best_candidate = cand
                 best_tc = resolved_tc
+
+        # Low-population fallback: pick the closest Elo opponent even if the gap exceeds the window.
+        if best_candidate is None and fallback_candidate is not None and fallback_tc is not None:
+            best_candidate = fallback_candidate
+            best_tc = fallback_tc
+            best_diff = fallback_diff
 
         if best_candidate is None or best_tc is None:
             return None, None

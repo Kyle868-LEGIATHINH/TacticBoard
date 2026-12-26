@@ -30,13 +30,13 @@ PERSONALITY_MULTIPLIERS: dict[str, float] = {
     "careful": 1.27,
 }
 
-MIN_DELAY_MS = 400
-MAX_CLOCK_FRACTION = 1.0 / 15.0
+MIN_DELAY_MS = 220
+MAX_CLOCK_FRACTION = 1.0 / 12.0
 BASE_DELAY_MS: dict[str, float] = {
-    "bullet": 850.0,
-    "blitz": 1250.0,
-    "rapid": 1800.0,
-    "daily": 1800.0,
+    "bullet": 700.0,
+    "blitz": 1150.0,
+    "rapid": 1950.0,
+    "daily": 2000.0,
 }
 
 
@@ -49,6 +49,7 @@ class TimingContext:
     forced_move: bool = False
     obvious_recapture: bool = False
     opening: bool = False
+    middlegame: bool = False
     book_move: bool = False
     legal_move_count: int = 20
     capture_count: int = 0
@@ -93,7 +94,9 @@ class TimingContext:
                             break
             except ValueError:
                 recapture = False
-        opening = len(history_uci or []) < 12
+        ply_count = len(history_uci or [])
+        opening = ply_count < 12
+        middlegame = 12 <= ply_count < 54
         return cls(
             time_control=time_control,
             initial_ms=max(0, int(initial_ms)),
@@ -102,6 +105,7 @@ class TimingContext:
             forced_move=forced,
             obvious_recapture=recapture,
             opening=opening,
+            middlegame=middlegame,
             book_move=bool(is_book_move),
             legal_move_count=len(legal),
             capture_count=capture_count,
@@ -145,47 +149,51 @@ def compute_delay_ms(
     delay = base * personality_factor * speed_factor * _truncated_lognormal(random_source)
 
     if context.forced_move:
-        delay *= 0.16
+        delay *= 0.14
     elif context.obvious_recapture:
-        delay *= 0.32
+        delay *= 0.28
     if context.book_move:
-        delay *= 0.42
+        delay *= 0.35
     elif context.opening:
-        delay *= 0.72
+        delay *= 0.58
+    elif context.middlegame:
+        delay *= 1.28
 
     complexity = 0.0
-    complexity += min(1.0, max(0, context.legal_move_count - 18) / 22.0) * 0.30
-    complexity += min(1.0, context.capture_count / 8.0) * 0.16
-    complexity += min(1.0, context.check_count / 4.0) * 0.14
+    complexity += min(1.0, max(0, context.legal_move_count - 16) / 22.0) * 0.42
+    complexity += min(1.0, context.capture_count / 7.0) * 0.24
+    complexity += min(1.0, context.check_count / 3.0) * 0.22
     if context.evaluation_swing_cp is not None:
-        complexity += min(1.0, abs(int(context.evaluation_swing_cp)) / 350.0) * 0.25
-    delay *= 0.92 + complexity
+        complexity += min(1.0, abs(int(context.evaluation_swing_cp)) / 300.0) * 0.35
+    delay *= 0.80 + complexity
 
     if context.forced_move:
-        delay = min(delay, 650.0)
+        delay = min(delay, 420.0)
     else:
         critical = (
-            complexity >= 0.22
+            complexity >= 0.26
             or context.capture_count >= 4
             or context.check_count >= 2
             or (
                 context.evaluation_swing_cp is not None
-                and abs(int(context.evaluation_swing_cp)) >= 120
+                and abs(int(context.evaluation_swing_cp)) >= 100
             )
         )
-        if random_source.random() < 0.05 and not context.opening and critical:
-            delay *= 1.85
-        if random_source.random() < 0.10:
-            delay *= 0.46
+        if critical and context.middlegame and random_source.random() < 0.16:
+            delay *= 1.9
+        elif critical and not context.opening and random_source.random() < 0.10:
+            delay *= 1.55
+        elif not critical and random_source.random() < 0.15:
+            delay *= 0.48
 
     if band == "bullet":
-        delay *= 0.52
+        delay *= 0.50
     elif band == "blitz":
-        delay *= 0.78
+        delay *= 0.76
 
     delay = max(float(MIN_DELAY_MS), delay)
     if context.forced_move:
-        delay = min(delay, 650.0)
+        delay = min(delay, 420.0)
 
     clock_cap_ms = int(context.remaining_ms * MAX_CLOCK_FRACTION)
     hard_cap = max(0, clock_cap_ms)
