@@ -175,6 +175,7 @@ export class BoardView {
     this.hint = null;
     this.classifications = new Map();
     this.arrows = [];
+    this.cheatArrows = [];
     this.highlights = new Map();
     this.premove = null;
     this.inCheck = false;
@@ -285,8 +286,29 @@ export class BoardView {
     this.render();
   }
 
+  setCheatArrows(arrows = []) {
+    this.cheatArrows = (arrows || []).filter((arrow) => arrow && arrow.from && arrow.to).map((arrow) => ({
+      from: arrow.from,
+      to: arrow.to,
+      color: arrow.color || '#26a65b',
+      dashed: Boolean(arrow.dashed),
+      opacity: arrow.opacity !== undefined ? arrow.opacity : 0.88,
+      label: arrow.label !== undefined && arrow.label !== null ? String(arrow.label) : '',
+      labelBg: arrow.labelBg || arrow.color || '#e67e22',
+      width: arrow.width || 2.6,
+      isKnight: Boolean(arrow.isKnight),
+    }));
+    this.render();
+  }
+
+  clearCheatArrows() {
+    this.cheatArrows = [];
+    this.render();
+  }
+
   clearUserAnnotations() {
     this.arrows = [];
+    this.cheatArrows = [];
     this.highlights.clear();
     this.render();
   }
@@ -661,11 +683,11 @@ export class BoardView {
   }
 
   _allVisibleArrows() {
-    const list = this.arrows.slice();
+    const list = this.cheatArrows.slice();
     if (this.hint?.from && this.hint?.to) {
-      list.unshift({ from: this.hint.from, to: this.hint.to, color: '#7ee787' });
+      list.push({ from: this.hint.from, to: this.hint.to, color: '#26a65b', width: 2.8, opacity: 0.9 });
     }
-    return list;
+    return list.concat(this.arrows.slice());
   }
 
   _pointForSquare(square) {
@@ -681,24 +703,66 @@ export class BoardView {
   _drawArrows(list) {
     const defs = `
       <defs>
-        <marker id="arrow-head" viewBox="0 0 10 10" refX="7.4" refY="5" markerWidth="4.2" markerHeight="4.2" orient="auto-start-reverse">
+        <marker id="arrow-head" viewBox="0 0 10 10" refX="7.2" refY="5" markerWidth="4.2" markerHeight="4.2" orient="auto-start-reverse">
           <path d="M 0 0 L 10 5 L 0 10 z" fill="context-stroke"/>
         </marker>
       </defs>
     `;
     const items = list.map((arrow) => {
+      if (arrow.from === arrow.to) return '';
       const from = this._pointForSquare(arrow.from);
       const to = this._pointForSquare(arrow.to);
       const dx = to.x - from.x;
       const dy = to.y - from.y;
-      const length = Math.hypot(dx, dy) || 1;
-      const trim = 2.4;
-      const x1 = from.x + (dx / length) * 1.7;
-      const y1 = from.y + (dy / length) * 1.7;
-      const x2 = to.x - (dx / length) * trim;
-      const y2 = to.y - (dy / length) * trim;
-      const opacity = arrow.from === arrow.to ? 0 : 0.82;
-      return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${arrow.color || '#7ee787'}" stroke-width="2.6" stroke-linecap="round" marker-end="url(#arrow-head)" opacity="${opacity}"/>`;
+      const colFrom = FILES.indexOf(arrow.from[0]);
+      const rankFrom = Number(arrow.from[1]) - 1;
+      const colTo = FILES.indexOf(arrow.to[0]);
+      const rankTo = Number(arrow.to[1]) - 1;
+      const df = Math.abs(colTo - colFrom);
+      const dr = Math.abs(rankTo - rankFrom);
+      const isKnight = arrow.isKnight || ((df === 1 && dr === 2) || (df === 2 && dr === 1));
+      const color = arrow.color || '#26a65b';
+      const width = Number(arrow.width || 2.6);
+      const opacity = arrow.opacity !== undefined ? Number(arrow.opacity) : 0.86;
+      const dashAttr = arrow.dashed ? 'stroke-dasharray="4.2 2.5"' : '';
+      const trim = 2.6;
+
+      let shapeHtml = '';
+      if (isKnight) {
+        // L-shaped orthogonal path: travel longer axis first, then turn 90° to target.
+        let corner;
+        if (Math.abs(dy) >= Math.abs(dx)) {
+          corner = { x: from.x, y: to.y };
+        } else {
+          corner = { x: to.x, y: from.y };
+        }
+        const legDx = to.x - corner.x;
+        const legDy = to.y - corner.y;
+        const legLen = Math.hypot(legDx, legDy) || 1;
+        const endX = to.x - (legDx / legLen) * trim;
+        const endY = to.y - (legDy / legLen) * trim;
+        const d = `M ${from.x} ${from.y} L ${corner.x} ${corner.y} L ${endX} ${endY}`;
+        shapeHtml = `<path d="${d}" fill="none" stroke="${color}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round" ${dashAttr} marker-end="url(#arrow-head)" opacity="${opacity}"/>`;
+      } else {
+        const length = Math.hypot(dx, dy) || 1;
+        const x1 = from.x + (dx / length) * 1.7;
+        const y1 = from.y + (dy / length) * 1.7;
+        const x2 = to.x - (dx / length) * trim;
+        const y2 = to.y - (dy / length) * trim;
+        shapeHtml = `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${color}" stroke-width="${width}" stroke-linecap="round" ${dashAttr} marker-end="url(#arrow-head)" opacity="${opacity}"/>`;
+      }
+
+      let badgeHtml = '';
+      if (arrow.label) {
+        const labelBg = arrow.labelBg || color;
+        badgeHtml = `
+          <g opacity="0.96">
+            <circle cx="${to.x}" cy="${to.y}" r="3.45" fill="${labelBg}"/>
+            <text x="${to.x}" y="${to.y + 0.15}" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-size="3.9" font-weight="800" font-family="system-ui, -apple-system, sans-serif">${arrow.label}</text>
+          </g>
+        `;
+      }
+      return shapeHtml + badgeHtml;
     }).join('');
     this.svg.innerHTML = defs + items;
   }

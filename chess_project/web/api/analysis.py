@@ -101,6 +101,46 @@ def _guard_human_game_analysis(state: Any, user: dict[str, Any] | None, *, game_
             )
 
 
+def _defense_arrows(board: Board) -> list[dict[str, str]]:
+    """Return friendly defender -> attacked-piece arrows for the side to move."""
+    own = board.turn
+    enemy = own ^ 1
+    arrows: list[dict[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for sq in range(64):
+        piece = board.squares[sq]
+        if piece < 0:
+            continue
+        # Piece belongs to side to move? (0..5 white, 6..11 black)
+        p_color = 0 if piece < 6 else 1
+        p_type = piece % 6
+        if p_color != own or p_type == 5:  # skip king
+            continue
+        attackers = board.attackers_to(sq, enemy)
+        if not attackers:
+            continue
+        defenders = board.attackers_to(sq, own)
+        if not defenders:
+            continue
+        target_name = square_name(sq)
+        bits = defenders
+        while bits:
+            least = bits & -bits
+            def_sq = least.bit_length() - 1
+            bits ^= least
+            def_name = square_name(def_sq)
+            if def_name == target_name:
+                continue
+            key = (def_name, target_name)
+            if key in seen:
+                continue
+            seen.add(key)
+            arrows.append({"from": def_name, "to": target_name})
+            if len(arrows) >= 6:
+                return arrows
+    return arrows
+
+
 @router.post("/analysis/position")
 async def analyze_position(
     payload: dict[str, Any],
@@ -141,6 +181,7 @@ async def analyze_position(
     result["engine_fallback"] = fallback
     result["requested_engine"] = requested
     result["fen"] = board.fen()
+    result["defenses"] = _defense_arrows(board)
     result["legal_moves"] = [
         {
             "uci": board.uci_for_move(move),

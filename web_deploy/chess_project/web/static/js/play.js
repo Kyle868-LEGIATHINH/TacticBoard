@@ -538,13 +538,26 @@ export async function renderPlay(view, routeParam = '') {
     const isAdminCheat = store.user?.role === 'admin' && Boolean(store.featureFlags?.admin_cheat_mode);
     const cheatPanel = qs('#admin-cheat-panel', view);
     if (cheatPanel) cheatPanel.hidden = !isAdminCheat;
-    if (!isAdminCheat) state.cheatEvalOn = false;
+    if (!isAdminCheat) {
+      state.cheatEvalOn = false;
+      state.board?.clearCheatArrows();
+    } else {
+      // Clear previous position's arrows immediately until the new analysis returns.
+      state.board?.clearCheatArrows();
+    }
 
     const evalWrap = qs('#eval-bar-wrap', view);
     if (evalWrap) evalWrap.hidden = !(state.review || (isAdminCheat && state.cheatEvalOn));
     const evalLinesWrap = qs('#eval-lines-wrap', view);
     if (evalLinesWrap && !(state.review || (isAdminCheat && state.cheatEvalOn))) evalLinesWrap.hidden = true;
-    if (isAdminCheat && state.cheatEvalOn && !silent && !game.finished) updateEvalFromGame(game);
+    if (isAdminCheat && !silent && !game.finished) {
+      if (state.cheatEvalOn) {
+        updateEvalFromGame(game);
+      } else {
+        // Auto-show the multi-color cheat arrows when admin_cheat_mode is ON.
+        updateCheatOverlay(game);
+      }
+    }
 
     qs('#btn-takeback', view).hidden = Boolean(game.stateless);
     qs('#btn-takeback', view).disabled = game.finished || Boolean(game.stateless) || !['bot', 'practice', 'local'].includes(game.mode);
@@ -574,6 +587,99 @@ export async function renderPlay(view, routeParam = '') {
     else playSound('move');
   }
 
+  function applyCheatArrowsFromResult(result) {
+    if (!state.board) return;
+    const isAdminCheat = store.user?.role === 'admin' && Boolean(store.featureFlags?.admin_cheat_mode);
+    if (!isAdminCheat) {
+      state.board.clearCheatArrows();
+      return;
+    }
+    const arrows = [];
+    // Yellow dashed arrows: friendly pieces defending a piece currently at risk of capture.
+    for (const def of result.defenses || []) {
+      if (def?.from && def?.to) {
+        arrows.push({
+          from: def.from,
+          to: def.to,
+          color: '#f1c40f',
+          dashed: true,
+          width: 2.5,
+          opacity: 0.92,
+        });
+      }
+    }
+    const lines = result.lines || [];
+    // Render worst-to-best so the green best arrow sits cleanly on top.
+    for (let i = Math.min(lines.length, 4) - 1; i >= 0; i -= 1) {
+      const line = lines[i];
+      const uci = String(line?.uci || '');
+      if (uci.length < 4) continue;
+      const from = uci.slice(0, 2);
+      const to = uci.slice(2, 4);
+      if (i === 0) {
+        // #1 Best / optimal move -> green solid arrow.
+        arrows.push({
+          from,
+          to,
+          color: '#2ea043',
+          width: 3.1,
+          opacity: 0.92,
+        });
+      } else if (i === 1) {
+        // #2 Second choice -> blue dashed arrow with circle badge "2".
+        arrows.push({
+          from,
+          to,
+          color: '#2f81f7',
+          dashed: true,
+          width: 2.7,
+          opacity: 0.92,
+          label: '2',
+          labelBg: '#2f81f7',
+        });
+      } else {
+        // #3, #4 Playable but non-optimal -> orange arrow with numbered badge.
+        arrows.push({
+          from,
+          to,
+          color: '#e67e22',
+          width: 2.5,
+          opacity: 0.80,
+          label: String(i + 1),
+          labelBg: '#e67e22',
+        });
+      }
+    }
+    state.board.setCheatArrows(arrows);
+  }
+
+  let cheatRequestSeq = 0;
+
+  async function updateCheatOverlay(game) {
+    if (!game || game.finished) return;
+    const isAdminCheat = store.user?.role === 'admin' && Boolean(store.featureFlags?.admin_cheat_mode);
+    if (!isAdminCheat) {
+      state.board?.clearCheatArrows();
+      return;
+    }
+    const reqId = ++cheatRequestSeq;
+    const targetFen = game.fen;
+    try {
+      const engine = activeEngineFor('analysis');
+      const result = await post('/api/analysis/position', {
+        fen: targetFen,
+        engine,
+        depth: 6,
+        movetime_ms: 400,
+        multipv: 4,
+      });
+      if (reqId !== cheatRequestSeq || state.game?.fen !== targetFen) return;
+      applyCheatArrowsFromResult(result);
+    } catch {
+      // Best-effort overlay; never block gameplay.
+    }
+  }
+
   let evalRequestSeq = 0;
 
   async function updateEvalFromGame(game) {
@@ -590,7 +696,7 @@ export async function renderPlay(view, routeParam = '') {
         engine,
         depth: 6,
         movetime_ms: 400,
-        multipv: 3,
+        multipv: isAdminCheat ? 4 : 3,
       });
       if (reqId !== evalRequestSeq) return;
       // Convert engine score (side-to-move perspective) to White's perspective for the vertical bar.
@@ -600,6 +706,7 @@ export async function renderPlay(view, routeParam = '') {
       const whiteMate = rawMate !== null && rawMate !== undefined ? (isBlackTurn ? -Number(rawMate) : Number(rawMate)) : null;
       updateEval(whiteCp, whiteMate);
       renderEvalLines(result);
+      if (isAdminCheat) applyCheatArrowsFromResult(result);
     } catch {
       // Evaluation bar is best-effort; never block gameplay.
     }
@@ -1917,15 +2024,15 @@ export async function renderPlay(view, routeParam = '') {
     const isAdminCheat = store.user?.role === 'admin' && Boolean(store.featureFlags?.admin_cheat_mode);
     if (!isAdminCheat || !state.game || state.game.finished) return;
     try {
-      const hint = await post('/api/analysis/hint', {
+      const result = await post('/api/analysis/position', {
         fen: state.game.fen,
         engine: activeEngineFor('analysis'),
-        depth: 6,
-        movetime_ms: 450,
-        multipv: 3,
+        depth: 8,
+        movetime_ms: 550,
+        multipv: 4,
       });
-      state.hintStage = 2;
-      showHint(hint);
+      applyCheatArrowsFromResult(result);
+      renderEvalLines(result);
     } catch (err) {
       showError(err);
     }
