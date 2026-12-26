@@ -804,9 +804,9 @@ export class BoardView {
       if (arrow.label) {
         const labelBg = arrow.labelBg || color;
         badgeHtml = `
-          <g opacity="0.96">
-            <circle cx="${to.x}" cy="${to.y}" r="3.45" fill="${labelBg}"/>
-            <text x="${to.x}" y="${to.y + 0.15}" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-size="3.9" font-weight="800" font-family="system-ui, -apple-system, sans-serif">${arrow.label}</text>
+          <g opacity="0.82">
+            <circle cx="${to.x}" cy="${to.y}" r="3.2" fill="${labelBg}"/>
+            <text x="${to.x}" y="${to.y + 0.15}" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-size="3.7" font-weight="800" font-family="system-ui, -apple-system, sans-serif">${arrow.label}</text>
           </g>
         `;
       }

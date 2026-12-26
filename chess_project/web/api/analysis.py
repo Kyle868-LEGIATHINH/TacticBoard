@@ -182,6 +182,20 @@ async def analyze_position(
     result["requested_engine"] = requested
     result["fen"] = board.fen()
     result["defenses"] = _defense_arrows(board)
+    raw_history = payload.get("moves_uci")
+    book_moves: list[str] = []
+    if isinstance(raw_history, list):
+        from chess_project.engine.openings import OPENINGS
+
+        prefix = tuple(str(m).strip().lower() for m in raw_history if m)
+        seen_book: set[str] = set()
+        for line in OPENINGS:
+            if len(line.moves_uci) > len(prefix) and line.moves_uci[: len(prefix)] == prefix:
+                nxt = line.moves_uci[len(prefix)]
+                if nxt not in seen_book:
+                    seen_book.add(nxt)
+                    book_moves.append(nxt)
+    result["book_moves"] = book_moves
     result["legal_moves"] = [
         {
             "uci": board.uci_for_move(move),

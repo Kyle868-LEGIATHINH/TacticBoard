@@ -20,6 +20,7 @@ import {
   toast,
 } from './core.js';
 import { BoardView, pieceLetterFor, parseFen } from './board.js';
+import { analyzePositionLocalCpu } from './browser_engine.js';
 import {
   activeEngineFor,
   engineLabel,
@@ -146,7 +147,7 @@ export async function renderPlay(view, routeParam = '') {
             </div>
             <div class="row wrap" style="gap:6px">
               <button class="btn btn-sm" id="btn-cheat-eval" type="button">Eval Bar: OFF</button>
-              <button class="btn btn-sm btn-primary" id="btn-cheat-best" type="button">🎯 Best Move</button>
+              <button class="btn btn-sm btn-primary" id="btn-cheat-toggle" type="button">Cheat: ON</button>
             </div>
           </div>
         </div>
@@ -538,11 +539,18 @@ export async function renderPlay(view, routeParam = '') {
     const isAdminCheat = store.user?.role === 'admin' && Boolean(store.featureFlags?.admin_cheat_mode);
     const cheatPanel = qs('#admin-cheat-panel', view);
     if (cheatPanel) cheatPanel.hidden = !isAdminCheat;
+    if (isAdminCheat && state.cheatPaused === undefined) state.cheatPaused = false;
+    const cheatActive = isAdminCheat && !state.cheatPaused;
+    const toggleBtn = qs('#btn-cheat-toggle', view);
+    if (toggleBtn) {
+      toggleBtn.textContent = `Cheat: ${state.cheatPaused ? 'OFF' : 'ON'}`;
+      toggleBtn.classList.toggle('btn-primary', !state.cheatPaused);
+    }
     const isMyTurn = game.stateless
       ? (Boolean(game.viewer_color) && game.viewer_color === game.turn)
       : (game.human_color === game.turn || !['bot', 'practice'].includes(game.mode));
     const fenChanged = !previous || previous.fen !== game.fen || state.cheatArrowsFen !== game.fen;
-    if (!isAdminCheat || game.finished || !isMyTurn) {
+    if (!cheatActive || game.finished || !isMyTurn) {
       if (!isAdminCheat) state.cheatEvalOn = false;
       state.cheatArrowsFen = null;
       state.board?.clearCheatArrows();
@@ -551,11 +559,11 @@ export async function renderPlay(view, routeParam = '') {
     }
 
     const evalWrap = qs('#eval-bar-wrap', view);
-    if (evalWrap) evalWrap.hidden = !(state.review || (isAdminCheat && state.cheatEvalOn));
+    if (evalWrap) evalWrap.hidden = !(state.review || (cheatActive && state.cheatEvalOn));
     const evalLinesWrap = qs('#eval-lines-wrap', view);
-    if (evalLinesWrap && !(state.review || (isAdminCheat && state.cheatEvalOn))) evalLinesWrap.hidden = true;
+    if (evalLinesWrap && !(state.review || (cheatActive && state.cheatEvalOn))) evalLinesWrap.hidden = true;
     // Only analyze during the admin's own turn so we never compete with the bot engine!
-    if (isAdminCheat && isMyTurn && !silent && !game.finished && fenChanged) {
+    if (cheatActive && isMyTurn && !silent && !game.finished && fenChanged) {
       if (state.cheatEvalOn) {
         updateEvalFromGame(game);
       } else {
@@ -612,66 +620,93 @@ export async function renderPlay(view, routeParam = '') {
   function applyCheatArrowsFromResult(result) {
     if (!state.board) return;
     const isAdminCheat = store.user?.role === 'admin' && Boolean(store.featureFlags?.admin_cheat_mode);
-    if (!isAdminCheat) {
+    if (!isAdminCheat || state.cheatPaused) {
       state.board.clearCheatArrows();
       return;
     }
     const arrows = [];
-    // Yellow dashed arrows: friendly pieces defending a piece currently at risk of capture.
-    for (const def of result.defenses || []) {
-      if (def?.from && def?.to) {
-        arrows.push({
-          from: def.from,
-          to: def.to,
-          color: '#f1c40f',
-          dashed: true,
-          width: 2.5,
-          opacity: 0.92,
-        });
-      }
-    }
     const lines = result.lines || [];
-    // Render worst-to-best so the green best arrow sits cleanly on top.
+    const bookSet = new Set((result.book_moves || []).map((m) => String(m || '').toLowerCase()));
+    const bestCp = lines[0]?.score_cp;
+    const usedMoves = new Set();
+
+    // Draw worst-to-best so the primary arrow sits cleanly on top.
     for (let i = Math.min(lines.length, 4) - 1; i >= 0; i -= 1) {
       const line = lines[i];
-      const uci = String(line?.uci || '');
+      const uci = String(line?.uci || '').toLowerCase();
       if (uci.length < 4) continue;
       const from = uci.slice(0, 2);
       const to = uci.slice(2, 4);
+      const isBook = bookSet.has(uci);
+      const cp = typeof line?.score_cp === 'number' ? line.score_cp : null;
+      const gap = (typeof bestCp === 'number' && cp !== null) ? Math.abs(bestCp - cp) : 0;
+
       if (i === 0) {
-        // #1 Best / optimal move -> green solid arrow.
+        // #1 Best / optimal move -> green solid arrow (with subtle B badge if it's also a book move).
+        usedMoves.add(uci);
         arrows.push({
           from,
           to,
-          color: '#2ea043',
-          width: 3.1,
-          opacity: 0.92,
+          color: isBook ? '#c89f65' : '#2ea043',
+          width: 2.9,
+          opacity: 0.65,
+          label: isBook ? 'B' : '',
+          labelBg: '#c89f65',
         });
-      } else if (i === 1) {
-        // #2 Second choice -> blue dashed arrow with circle badge "2".
+      } else if (isBook) {
+        // Book move ("chuẩn sách giáo khoa") -> warm gold-brown arrow with "B" badge.
+        usedMoves.add(uci);
+        arrows.push({
+          from,
+          to,
+          color: '#c89f65',
+          width: 2.6,
+          opacity: 0.62,
+          label: 'B',
+          labelBg: '#c89f65',
+        });
+      } else if (i === 1 && gap <= 150) {
+        // #2 Second choice -> blue dashed arrow with "2" badge (only when reasonably close).
+        usedMoves.add(uci);
         arrows.push({
           from,
           to,
           color: '#2f81f7',
           dashed: true,
-          width: 2.7,
-          opacity: 0.92,
+          width: 2.5,
+          opacity: 0.58,
           label: '2',
           labelBg: '#2f81f7',
         });
-      } else {
-        // #3, #4 Playable but non-optimal -> orange arrow with numbered badge.
+      } else if (i >= 2 && gap <= 90) {
+        // #3, #4 Optional orange candidate arrows (only shown when genuinely close to #1).
+        usedMoves.add(uci);
         arrows.push({
           from,
           to,
           color: '#e67e22',
-          width: 2.5,
-          opacity: 0.80,
+          width: 2.3,
+          opacity: 0.48,
           label: String(i + 1),
           labelBg: '#e67e22',
         });
       }
     }
+
+    // Show any known book move not already in the top engine lines.
+    for (const uci of bookSet) {
+      if (usedMoves.has(uci) || uci.length < 4) continue;
+      arrows.unshift({
+        from: uci.slice(0, 2),
+        to: uci.slice(2, 4),
+        color: '#c89f65',
+        width: 2.5,
+        opacity: 0.58,
+        label: 'B',
+        labelBg: '#c89f65',
+      });
+    }
+
     state.cheatArrowsFen = state.game?.fen || null;
     state.board.setCheatArrows(arrows);
   }
@@ -681,25 +716,32 @@ export async function renderPlay(view, routeParam = '') {
   async function updateCheatOverlay(game) {
     if (!game || game.finished) return;
     const isAdminCheat = store.user?.role === 'admin' && Boolean(store.featureFlags?.admin_cheat_mode);
-    if (!isAdminCheat) {
+    if (!isAdminCheat || state.cheatPaused) {
       state.board?.clearCheatArrows();
       return;
     }
     const reqId = ++cheatRequestSeq;
     const targetFen = game.fen;
+    // Always run Stockfish at maximum strength (no skill cap, high depth & movetime).
     try {
-      const engine = activeEngineFor('analysis');
       const result = await post('/api/analysis/position', {
         fen: targetFen,
-        engine,
-        depth: 5,
-        movetime_ms: 250,
+        moves_uci: game.history_uci || [],
+        engine: 'stockfish',
+        depth: 16,
+        movetime_ms: 1500,
         multipv: 4,
       });
-      if (reqId !== cheatRequestSeq || state.game?.fen !== targetFen) return;
+      if (reqId !== cheatRequestSeq || state.game?.fen !== targetFen || state.cheatPaused) return;
       applyCheatArrowsFromResult(result);
-    } catch {
-      // Best-effort overlay; never block gameplay.
+    } catch (err) {
+      console.warn('[admin_cheat_mode] Stockfish cheat analysis failed:', err);
+      // Fallback to local CPU only if server Stockfish is unreachable.
+      if (reqId === cheatRequestSeq && state.game?.fen === targetFen && !state.cheatPaused) {
+        try {
+          applyCheatArrowsFromResult(analyzePositionLocalCpu(targetFen, { depth: 3, multipv: 4 }));
+        } catch { /* noop */ }
+      }
     }
   }
 
@@ -713,12 +755,12 @@ export async function renderPlay(view, routeParam = '') {
     const targetFen = game.fen;
     const isBlackTurn = game.turn === 'black' || String(targetFen || '').split(/\s+/)[1] === 'b';
     try {
-      const engine = activeEngineFor('analysis');
       const result = await post('/api/analysis/position', {
         fen: targetFen,
-        engine,
-        depth: 6,
-        movetime_ms: 400,
+        moves_uci: game.history_uci || [],
+        engine: isAdminCheat ? 'stockfish' : activeEngineFor('analysis'),
+        depth: isAdminCheat ? 16 : 6,
+        movetime_ms: isAdminCheat ? 1500 : 400,
         multipv: isAdminCheat ? 4 : 3,
       });
       if (reqId !== evalRequestSeq) return;
@@ -729,7 +771,7 @@ export async function renderPlay(view, routeParam = '') {
       const whiteMate = rawMate !== null && rawMate !== undefined ? (isBlackTurn ? -Number(rawMate) : Number(rawMate)) : null;
       updateEval(whiteCp, whiteMate);
       renderEvalLines(result);
-      if (isAdminCheat) applyCheatArrowsFromResult(result);
+      if (isAdminCheat && !state.cheatPaused) applyCheatArrowsFromResult(result);
     } catch {
       // Evaluation bar is best-effort; never block gameplay.
     }
@@ -2049,21 +2091,27 @@ export async function renderPlay(view, routeParam = '') {
     if (state.cheatEvalOn && state.game) updateEvalFromGame(state.game);
     else if (!state.review) qs('#eval-lines-wrap', view).hidden = true;
   });
-  qs('#btn-cheat-best', view)?.addEventListener('click', async () => {
+  qs('#btn-cheat-toggle', view)?.addEventListener('click', () => {
     const isAdminCheat = store.user?.role === 'admin' && Boolean(store.featureFlags?.admin_cheat_mode);
-    if (!isAdminCheat || !state.game || state.game.finished) return;
-    try {
-      const result = await post('/api/analysis/position', {
-        fen: state.game.fen,
-        engine: activeEngineFor('analysis'),
-        depth: 8,
-        movetime_ms: 550,
-        multipv: 4,
-      });
-      applyCheatArrowsFromResult(result);
-      renderEvalLines(result);
-    } catch (err) {
-      showError(err);
+    if (!isAdminCheat) return;
+    state.cheatPaused = !state.cheatPaused;
+    const btn = qs('#btn-cheat-toggle', view);
+    if (btn) {
+      btn.textContent = `Cheat: ${state.cheatPaused ? 'OFF' : 'ON'}`;
+      btn.classList.toggle('btn-primary', !state.cheatPaused);
+    }
+    const evalWrap = qs('#eval-bar-wrap', view);
+    if (state.cheatPaused) {
+      state.cheatArrowsFen = null;
+      state.board?.clearCheatArrows();
+      if (evalWrap && !state.review) evalWrap.hidden = true;
+      if (!state.review) qs('#eval-lines-wrap', view).hidden = true;
+      toast('Đã tạm tắt mũi tên cheat.', 'info', 1600);
+    } else if (state.game && !state.game.finished) {
+      if (evalWrap) evalWrap.hidden = !(state.review || state.cheatEvalOn);
+      if (state.cheatEvalOn) updateEvalFromGame(state.game);
+      else updateCheatOverlay(state.game);
+      toast('Đã bật lại mũi tên cheat (Local CPU).', 'success', 1600);
     }
   });
   qs('#btn-flip', view).addEventListener('click', () => {
