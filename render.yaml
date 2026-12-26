@@ -10,6 +10,10 @@ services:
         value: "0.0.0.0"
       - key: ENGINE_MODE
         value: "server"
+      - key: REALTIME_TRANSPORT
+        value: "auto"
+      - key: ABLY_API_KEY
+        sync: false
       - key: SESSION_SECRET
         generateValue: true
       - key: DATABASE_URL

@@ -237,6 +237,45 @@ export class BoardView {
     this.render();
   }
 
+  /** Optimistically apply a move on the client so pieces respond instantly (0ms latency). */
+  previewMove(move) {
+    if (!move || !move.from || !move.to) return;
+    const fromIdx = squareIndex(move.from);
+    const toIdx = squareIndex(move.to);
+    if (fromIdx < 0 || toIdx < 0) return;
+    const piece = this.board[fromIdx];
+    if (!piece) return;
+    const isWhite = piece === piece.toUpperCase();
+    const lower = piece.toLowerCase();
+    const promo = move.promotion ? String(move.promotion) : '';
+
+    // En passant capture
+    if (lower === 'p' && Math.abs((fromIdx % 8) - (toIdx % 8)) === 1 && !this.board[toIdx]) {
+      const epIdx = Math.floor(fromIdx / 8) * 8 + (toIdx % 8);
+      this.board[epIdx] = null;
+    }
+    // Castling rook shift
+    if (lower === 'k' && Math.abs((toIdx % 8) - (fromIdx % 8)) === 2) {
+      const rankBase = Math.floor(fromIdx / 8) * 8;
+      if (toIdx % 8 === 6) {
+        this.board[rankBase + 5] = this.board[rankBase + 7];
+        this.board[rankBase + 7] = null;
+      } else if (toIdx % 8 === 2) {
+        this.board[rankBase + 3] = this.board[rankBase];
+        this.board[rankBase] = null;
+      }
+    }
+    this.board[toIdx] = promo ? (isWhite ? promo.toUpperCase() : promo.toLowerCase()) : piece;
+    this.board[fromIdx] = null;
+    this.lastMove = { from: move.from, to: move.to };
+    this.legalMoves = [];
+    this.selected = null;
+    this.promotionChoice = null;
+    this.animatingMove = null;
+    this.turn = this.turn === 'white' ? 'black' : 'white';
+    this.render();
+  }
+
   setLegalMoves(legalMoves) {
     this.legalMoves = legalMoves || [];
     this.render();
@@ -701,13 +740,22 @@ export class BoardView {
   }
 
   _drawArrows(list) {
-    const defs = `
-      <defs>
-        <marker id="arrow-head" viewBox="0 0 10 10" refX="7.2" refY="5" markerWidth="4.2" markerHeight="4.2" orient="auto-start-reverse">
-          <path d="M 0 0 L 10 5 L 0 10 z" fill="context-stroke"/>
-        </marker>
-      </defs>
-    `;
+    const markerIds = new Map();
+    const defsParts = [];
+    const markerFor = (color) => {
+      const safe = String(color || '#2ea043').trim();
+      if (!markerIds.has(safe)) {
+        const id = `arrow-head-${safe.replace(/[^a-zA-Z0-9]/g, '') || 'default'}`;
+        markerIds.set(safe, id);
+        defsParts.push(
+          `<marker id="${id}" viewBox="0 0 10 10" refX="7.2" refY="5" markerWidth="4.2" markerHeight="4.2" orient="auto-start-reverse">`
+          + `<path d="M 0 0 L 10 5 L 0 10 z" fill="${safe}"/>`
+          + `</marker>`
+        );
+      }
+      return markerIds.get(safe);
+    };
+
     const items = list.map((arrow) => {
       if (arrow.from === arrow.to) return '';
       const from = this._pointForSquare(arrow.from);
@@ -721,15 +769,15 @@ export class BoardView {
       const df = Math.abs(colTo - colFrom);
       const dr = Math.abs(rankTo - rankFrom);
       const isKnight = arrow.isKnight || ((df === 1 && dr === 2) || (df === 2 && dr === 1));
-      const color = arrow.color || '#26a65b';
+      const color = arrow.color || '#2ea043';
+      const markerId = markerFor(color);
       const width = Number(arrow.width || 2.6);
-      const opacity = arrow.opacity !== undefined ? Number(arrow.opacity) : 0.86;
+      const opacity = arrow.opacity !== undefined ? Number(arrow.opacity) : 0.88;
       const dashAttr = arrow.dashed ? 'stroke-dasharray="4.2 2.5"' : '';
       const trim = 2.6;
 
       let shapeHtml = '';
       if (isKnight) {
-        // L-shaped orthogonal path: travel longer axis first, then turn 90° to target.
         let corner;
         if (Math.abs(dy) >= Math.abs(dx)) {
           corner = { x: from.x, y: to.y };
@@ -742,14 +790,14 @@ export class BoardView {
         const endX = to.x - (legDx / legLen) * trim;
         const endY = to.y - (legDy / legLen) * trim;
         const d = `M ${from.x} ${from.y} L ${corner.x} ${corner.y} L ${endX} ${endY}`;
-        shapeHtml = `<path d="${d}" fill="none" stroke="${color}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round" ${dashAttr} marker-end="url(#arrow-head)" opacity="${opacity}"/>`;
+        shapeHtml = `<path d="${d}" fill="none" stroke="${color}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round" ${dashAttr} marker-end="url(#${markerId})" opacity="${opacity}"/>`;
       } else {
         const length = Math.hypot(dx, dy) || 1;
         const x1 = from.x + (dx / length) * 1.7;
         const y1 = from.y + (dy / length) * 1.7;
         const x2 = to.x - (dx / length) * trim;
         const y2 = to.y - (dy / length) * trim;
-        shapeHtml = `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${color}" stroke-width="${width}" stroke-linecap="round" ${dashAttr} marker-end="url(#arrow-head)" opacity="${opacity}"/>`;
+        shapeHtml = `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${color}" stroke-width="${width}" stroke-linecap="round" ${dashAttr} marker-end="url(#${markerId})" opacity="${opacity}"/>`;
       }
 
       let badgeHtml = '';
@@ -764,7 +812,7 @@ export class BoardView {
       }
       return shapeHtml + badgeHtml;
     }).join('');
-    this.svg.innerHTML = defs + items;
+    this.svg.innerHTML = `<defs>${defsParts.join('')}</defs>` + items;
   }
 
   _renderPromotionPicker() {

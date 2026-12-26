@@ -538,11 +538,15 @@ export async function renderPlay(view, routeParam = '') {
     const isAdminCheat = store.user?.role === 'admin' && Boolean(store.featureFlags?.admin_cheat_mode);
     const cheatPanel = qs('#admin-cheat-panel', view);
     if (cheatPanel) cheatPanel.hidden = !isAdminCheat;
-    if (!isAdminCheat) {
-      state.cheatEvalOn = false;
+    const isMyTurn = game.stateless
+      ? (Boolean(game.viewer_color) && game.viewer_color === game.turn)
+      : (game.human_color === game.turn || !['bot', 'practice'].includes(game.mode));
+    const fenChanged = !previous || previous.fen !== game.fen || state.cheatArrowsFen !== game.fen;
+    if (!isAdminCheat || game.finished || !isMyTurn) {
+      if (!isAdminCheat) state.cheatEvalOn = false;
+      state.cheatArrowsFen = null;
       state.board?.clearCheatArrows();
-    } else {
-      // Clear previous position's arrows immediately until the new analysis returns.
+    } else if (fenChanged) {
       state.board?.clearCheatArrows();
     }
 
@@ -550,11 +554,11 @@ export async function renderPlay(view, routeParam = '') {
     if (evalWrap) evalWrap.hidden = !(state.review || (isAdminCheat && state.cheatEvalOn));
     const evalLinesWrap = qs('#eval-lines-wrap', view);
     if (evalLinesWrap && !(state.review || (isAdminCheat && state.cheatEvalOn))) evalLinesWrap.hidden = true;
-    if (isAdminCheat && !silent && !game.finished) {
+    // Only analyze during the admin's own turn so we never compete with the bot engine!
+    if (isAdminCheat && isMyTurn && !silent && !game.finished && fenChanged) {
       if (state.cheatEvalOn) {
         updateEvalFromGame(game);
       } else {
-        // Auto-show the multi-color cheat arrows when admin_cheat_mode is ON.
         updateCheatOverlay(game);
       }
     }
@@ -574,13 +578,31 @@ export async function renderPlay(view, routeParam = '') {
     }
   }
 
+  function playOwnMoveSound(move) {
+    const board = state.board?.board;
+    if (!board || !move?.from || !move?.to) return;
+    const fromFile = 'abcdefgh'.indexOf(move.from[0]);
+    const toFile = 'abcdefgh'.indexOf(move.to[0]);
+    const fromIdx = (Number(move.from[1]) - 1) * 8 + fromFile;
+    const toIdx = (Number(move.to[1]) - 1) * 8 + toFile;
+    const piece = (board[fromIdx] || '').toLowerCase();
+    const fileStep = Math.abs(fromFile - toFile);
+    if (board[toIdx] || (piece === 'p' && fileStep > 0)) playSound('capture');
+    else if (piece === 'k' && fileStep > 1) playSound('castle');
+    else playSound('move');
+    const game = state.game;
+    if (game) state.soundedMove = `${game.id || game.public_id}:${(game.history_uci?.length || 0) + 1}`;
+  }
+
   function playMoveSound(previous, game) {
     if (game.history_uci.length <= (previous.history_uci?.length || 0)) return;
     if (game.finished) return; // showGameOver plays the end or win sound.
+    const alreadyPlayed = state.soundedMove === `${game.id || game.public_id}:${game.history_uci.length}`;
     if (game.in_check) {
       playSound('check');
       return;
     }
+    if (alreadyPlayed) return;
     const san = game.history_san?.[game.history_san.length - 1] || game.last_move?.san || '';
     if (san.includes('x')) playSound('capture');
     else if (san.startsWith('O-O')) playSound('castle');
@@ -650,6 +672,7 @@ export async function renderPlay(view, routeParam = '') {
         });
       }
     }
+    state.cheatArrowsFen = state.game?.fen || null;
     state.board.setCheatArrows(arrows);
   }
 
@@ -669,8 +692,8 @@ export async function renderPlay(view, routeParam = '') {
       const result = await post('/api/analysis/position', {
         fen: targetFen,
         engine,
-        depth: 6,
-        movetime_ms: 400,
+        depth: 5,
+        movetime_ms: 250,
         multipv: 4,
       });
       if (reqId !== cheatRequestSeq || state.game?.fen !== targetFen) return;
@@ -745,6 +768,9 @@ export async function renderPlay(view, routeParam = '') {
       }
     }
     if (game.stateless) {
+      playOwnMoveSound(move);
+      state.board?.previewMove(move);
+      state.board?.setInteractive(false);
       try {
         const res = await post(`/api/online/games/${game.id}/move`, {
           uci: move.uci,
@@ -752,7 +778,7 @@ export async function renderPlay(view, routeParam = '') {
         });
         const updated = res.game;
         state.selectedMoveIndex = updated.history_uci.length - 1;
-        applyGame(updated);
+        applyGame(updated, { animate: false });
       } catch (error) {
         if (error && error.status === 409) {
           const fresh = await api(`/api/online/games/${game.id}`).catch(() => null);
@@ -764,6 +790,9 @@ export async function renderPlay(view, routeParam = '') {
       }
       return;
     }
+    playOwnMoveSound(move);
+    state.board?.previewMove(move);
+    state.board?.setInteractive(game.mode === 'local');
     try {
       const updated = await post(`/api/games/${game.public_id}/move`, {
         uci: move.uci,
@@ -771,7 +800,7 @@ export async function renderPlay(view, routeParam = '') {
         bot_think_ms: Math.round((Number(store.settings.botThinkSeconds) || 2.5) * 1000),
       });
       state.selectedMoveIndex = updated.history_uci.length - 1;
-      applyGame(updated);
+      applyGame(updated, { animate: false });
       if (state.premove) await tryPremove();
     } catch (error) {
       showError(error);

@@ -1,6 +1,8 @@
 /* Neon Chess — original graphical design system.
    No chess.com assets are used: every icon, piece and sound is original. */
 
+[hidden] { display: none !important; }
+
 :root {
   --font-mono: "JetBrains Mono", "SFMono-Regular", "Cascadia Code", "Fira Code", Menlo, Consolas, monospace;
   --font-ui: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;

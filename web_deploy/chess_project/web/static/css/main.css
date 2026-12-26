@@ -1,6 +1,8 @@
 /* Neon Chess — original graphical design system.
    No chess.com assets are used: every icon, piece and sound is original. */
 
+[hidden] { display: none !important; }
+
 :root {
   --font-mono: "JetBrains Mono", "SFMono-Regular", "Cascadia Code", "Fira Code", Menlo, Consolas, monospace;
   --font-ui: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
@@ -717,28 +719,3 @@ html[data-anim="slow"] .piece, html[data-anim="slow"] .piece-anim { transition-d
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
-
-/* Mobile: compact dialogs, footer buttons always visible */
-.modal { max-height: calc(100vh - 36px); max-height: calc(100dvh - 36px); }
-@media (max-width: 620px) {
-  .modal-root { padding: 8px; padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px)); }
-  .modal { max-height: calc(100vh - 16px); max-height: calc(100dvh - 16px - env(safe-area-inset-bottom, 0px)); border-radius: 14px; }
-  .modal-head { position: sticky; top: 0; z-index: 2; background: var(--panel); padding: 10px 12px; }
-  .modal-foot { position: sticky; bottom: 0; z-index: 2; background: var(--panel); padding: 10px 12px; }
-  .modal-foot .btn { flex: 1; min-height: 42px; }
-  .modal-body { padding: 10px 12px; gap: 9px; }
-  .modal .field { gap: 3px; }
-  .modal .field label { font-size: 11px; }
-  .modal .select, .modal .input { padding-top: 6px; padding-bottom: 6px; }
-  .modal .grid.two { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-  .modal .choice-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
-  .modal .choice-card { padding: 7px; }
-  .modal .choice-card small { display: none; }
-  .modal .engine-warning { padding: 6px 8px; font-size: 10.5px; }
-}
-.field[hidden] { display: none; }
-
-/* Touch: no rubber-band scroll or long-press menu while moving pieces */
-html, body { overscroll-behavior-y: none; }
-.board-frame { -webkit-touch-callout: none; }
-@media (max-width: 940px) { .topbar { backdrop-filter: none; -webkit-backdrop-filter: none; background: var(--bg-0); } }
