@@ -639,6 +639,7 @@ export async function renderPlay(view, routeParam = '') {
       }
     }
     if (game.stateless) {
+      state.board?.previewMove(move);
       const undoClock = passClock();
       state.moveInFlight = true;
       try {
