@@ -19,7 +19,7 @@ import {
   slamEffect,
   toast,
 } from './core.js';
-import { BoardView, pieceLetterFor, parseFen } from './board.js';
+import { squareIndex, BoardView, pieceLetterFor, parseFen } from './board.js';
 import {
   activeEngineFor,
   engineLabel,
@@ -601,18 +601,31 @@ export async function renderPlay(view, routeParam = '') {
     if (!silent && !game.stateless) updateEvalFromGame(game);
   }
 
+  // Plays the player's own move at once, without waiting for the server.
+  function playOwnMoveSound(move) {
+    const board = state.board?.board;
+    if (!board) return;
+    const from = squareIndex(move.from);
+    const to = squareIndex(move.to);
+    const piece = (board[from] || '').toLowerCase();
+    const fileStep = Math.abs((from % 8) - (to % 8));
+    if (board[to] || (piece === 'p' && fileStep)) playSound('capture');
+    else if (piece === 'k' && fileStep > 1) playSound('castle');
+    else playSound('move');
+    const game = state.game;
+    state.soundedMove = `${game.id || game.public_id}:${(game.history_uci?.length || 0) + 1}`;
+  }
+
   function playMoveSound(previous, game) {
     if (game.history_uci.length <= (previous.history_uci?.length || 0)) return;
-    const last = game.last_move;
-    if (game.finished) {
-      playSound('end');
-      return;
-    }
+    if (game.finished) return; // showGameOver plays the end or win sound.
+    const alreadyPlayed = state.soundedMove === `${game.id || game.public_id}:${game.history_uci.length}`;
     if (game.in_check) {
       playSound('check');
       return;
     }
-    const san = last?.san || '';
+    if (alreadyPlayed) return;
+    const san = game.history_san?.[game.history_san.length - 1] || game.last_move?.san || '';
     if (san.includes('x')) playSound('capture');
     else if (san.startsWith('O-O')) playSound('castle');
     else playSound('move');
@@ -669,7 +682,8 @@ export async function renderPlay(view, routeParam = '') {
       }
     }
     if (game.stateless) {
-      state.board?.previewMove(move);
+      playOwnMoveSound(move);
+    state.board?.previewMove(move);
       const undoClock = passClock();
       state.moveInFlight = true;
       try {
@@ -695,6 +709,7 @@ export async function renderPlay(view, routeParam = '') {
       }
       return;
     }
+    playOwnMoveSound(move);
     state.board?.previewMove(move);
     const undoClock = passClock();
     state.moveInFlight = true;
@@ -1015,7 +1030,13 @@ export async function renderPlay(view, routeParam = '') {
     };
     const reason = reasonMap[game.result_reason] || game.result_reason || 'Match ended';
     if (!aborted && !draw && won) confetti(90);
-    playSound('end');
+    // Local games have two players on one screen, so any decisive result is a win.
+    const celebrate = !aborted && !draw && (won || game.mode === 'local');
+    if (celebrate && store.settings.winSound !== false) {
+      playSound(Math.random() < 0.5 ? 'win1' : 'win2');
+    } else {
+      playSound('end');
+    }
 
     let ratingHtml = '';
     const myUid = store.user ? String(store.user.id) : null;
@@ -1784,6 +1805,7 @@ export async function renderPlay(view, routeParam = '') {
     if (move) {
       const dest = move.uci.slice(2, 4);
       state.board.setClassification(dest, move.classification);
+      if (String(move.classification).toLowerCase() === 'brilliant') playSound('brilliant');
       if (move.best_uci) {
         state.board.setHint({ from: move.best_uci.slice(0, 2), to: move.best_uci.slice(2, 4) });
       }

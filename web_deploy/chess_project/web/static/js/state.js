@@ -11,6 +11,7 @@ export const DEFAULT_SETTINGS = {
   lightMode: false,
   sound: true,
   soundVolume: 0.6,
+  winSound: true,
   animationMode: 'normal',
   particles: true,
   botSpeed: 'human',

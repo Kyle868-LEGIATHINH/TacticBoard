@@ -15,6 +15,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "pieceSet": "classic",  # "classic" | "neon"
     "sound": True,
     "soundVolume": 0.6,
+    "winSound": True,
     "animationMode": "normal",  # "off" | "fast" | "normal" | "slow"
     "particles": True,
     "botSpeed": "human",  # "instant" | "fast" | "human" | "slow" | "custom"
@@ -65,6 +66,7 @@ _ENUM_VALIDATORS: dict[str, set[str]] = {
 
 _BOOL_KEYS: set[str] = {
     "sound",
+    "winSound",
     "particles",
     "premove",
     "autoPromote",

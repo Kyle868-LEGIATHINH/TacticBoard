@@ -760,6 +760,10 @@ export async function renderSettings(view) {
             <input type="range" id="set-volume" min="0" max="1" step="0.05" value="${Number(s.soundVolume ?? 0.6)}">
           </div>
         </div>
+        <div class="setting-row">
+          <div><strong>Victory Sound</strong><p>Play a random celebration sound when you win</p></div>
+          <input type="checkbox" id="set-win-sound" ${s.winSound !== false ? 'checked' : ''}>
+        </div>
       </div>
 
       <div class="card">
@@ -867,6 +871,7 @@ export async function renderSettings(view) {
   bind('#set-anim', 'change', (e) => saveSettings({ animationMode: e.target.value }));
   bind('#set-coords', 'change', (e) => saveSettings({ showCoordinates: e.target.checked }));
   bind('#set-sound', 'change', (e) => saveSettings({ sound: e.target.checked }));
+  bind('#set-win-sound', 'change', (e) => saveSettings({ winSound: e.target.checked }));
   bind('#set-volume', 'input', (e) => saveSettings({ soundVolume: Number(e.target.value) }));
   bind('#set-autopromote', 'change', (e) => saveSettings({ autoPromote: e.target.checked }));
   bind('#set-premove', 'change', (e) => saveSettings({ premove: e.target.checked }));
